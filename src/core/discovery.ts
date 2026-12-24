@@ -379,6 +379,136 @@ function normalizeHashnodeHost(raw: string): string {
   }
 }
 
+interface HashnodePostNode {
+  id?: string;
+  title?: string;
+  brief?: string;
+  url?: string;
+  publishedAt?: string;
+  views?: number;
+  tags?: Array<{ name?: string }>;
+}
+
+interface HashnodeResponse {
+  data?: {
+    publication?: {
+      posts?: {
+        edges?: Array<{ node?: HashnodePostNode }>;
+      };
+    };
+  };
+  errors?: Array<{ message?: string }>;
+}
+
+async function discoverHashnodeViaGraphql(
+  host: string,
+  maxItems: number,
+  since: string | undefined,
+  fetchFn: typeof fetch
+): Promise<ActivityInput[] | null> {
+  const token = process.env.HASHNODE_PAT || process.env.HASHNODE_ACCESS_TOKEN || "";
+  const query = `
+    query PublicationPosts($host: String!, $first: Int!) {
+      publication(host: $host) {
+        posts(first: $first) {
+          edges {
+            node {
+              id
+              title
+              brief
+              url
+              publishedAt
+              views
+              tags {
+                name
+              }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    "User-Agent": "codingcat-devrel/0.1.0",
+  };
+  if (isConfiguredSecret(token)) {
+    headers.Authorization = token.trim();
+  }
+
+  const res = await fetchFn("https://gql-beta.hashnode.com", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ query, variables: { host, first: maxItems } }),
+  });
+
+  if (!res.ok) {
+    return null;
+  }
+
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("json")) {
+    return null;
+  }
+
+  const payload = (await res.json()) as HashnodeResponse;
+  if (payload.errors && payload.errors.length > 0 && !payload.data?.publication) {
+    return null;
+  }
+
+  const edges = payload.data?.publication?.posts?.edges;
+  if (!edges) {
+    return null;
+  }
+
+  const items: ActivityInput[] = [];
+  for (const edge of edges) {
+    const node = edge.node;
+    if (!node?.title || !node.url) {
+      continue;
+    }
+
+    const activityDate = normalizeDatePrefix(node.publishedAt);
+    if (since && activityDate < since) {
+      continue;
+    }
+
+    const rawTags = (node.tags ?? [])
+      .map((t) => t.name ?? "")
+      .filter((name) => name.length > 0);
+    const haystack = `${node.title} ${node.brief ?? ""} ${rawTags.join(" ")}`;
+
+    const metrics: { views?: number } = {};
+    if (typeof node.views === "number" && node.views >= 0) {
+      metrics.views = Math.trunc(node.views);
+    }
+
+    const externalIds: Record<string, string> = {};
+    if (node.id) {
+      externalIds.hashnode = node.id;
+    }
+
+    items.push({
+      programs: inferPrograms(haystack, rawTags),
+      activityType: "content-creation",
+      contentType: "Articles",
+      title: node.title.slice(0, 200),
+      description: (node.brief || node.title).slice(0, 2000),
+      url: node.url,
+      activityDate,
+      tags: mergeTags(haystack, rawTags),
+      metrics,
+      source: "hashnode",
+      status: "logged",
+      externalIds,
+    });
+  }
+
+  return items;
+}
+
 async function discoverHashnode(
   options: DiscoverOptions,
   fetchFn: typeof fetch
@@ -390,6 +520,18 @@ async function discoverHashnode(
   }
 
   const maxItems = Math.min(options.maxResults ?? 20, 50);
+
+  // Prefer Hashnode Pro GraphQL endpoint (includes view counts and tags),
+  // falling back to public RSS for non-Pro publications.
+  try {
+    const graphqlItems = await discoverHashnodeViaGraphql(host, maxItems, options.since, fetchFn);
+    if (graphqlItems !== null) {
+      return { items: graphqlItems };
+    }
+  } catch {
+    // Fall through to RSS fallback
+  }
+
   const rssUrl = `https://${host}/rss.xml`;
 
   const res = await fetchFn(rssUrl, {

@@ -330,6 +330,30 @@ describe("activity discovery across all 5 sources", () => {
         ]);
       }
 
+      if (url.includes("gql-beta.hashnode.com")) {
+        return mockJsonResponse({
+          data: {
+            publication: {
+              posts: {
+                edges: [
+                  {
+                    node: {
+                      id: "hn-1",
+                      title: "Azure Playwright End-to-End Testing",
+                      brief: "Running Playwright in Azure CI.",
+                      url: "https://blog.example.dev/azure-playwright",
+                      publishedAt: "2026-11-06T09:00:00Z",
+                      views: 410,
+                      tags: [{ name: "Azure" }, { name: "Playwright" }],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        });
+      }
+
       if (url.includes("/rss.xml")) {
         const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>CodingCat.dev</title>
