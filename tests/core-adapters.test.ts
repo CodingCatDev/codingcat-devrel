@@ -330,27 +330,22 @@ describe("activity discovery across all 5 sources", () => {
         ]);
       }
 
-      if (url.includes("gql.hashnode.com")) {
-        return mockJsonResponse({
-          data: {
-            publication: {
-              posts: {
-                edges: [
-                  {
-                    node: {
-                      id: "hn-1",
-                      title: "Azure Playwright End-to-End Testing",
-                      brief: "Running Playwright in Azure CI.",
-                      url: "https://blog.example.dev/azure-playwright",
-                      publishedAt: "2026-11-06T09:00:00Z",
-                      views: 410,
-                      tags: [{ name: "Azure" }, { name: "Playwright" }],
-                    },
-                  },
-                ],
-              },
-            },
-          },
+      if (url.includes("/rss.xml")) {
+        const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel><title>CodingCat.dev</title>
+<item>
+  <title><![CDATA[Azure Playwright End-to-End Testing]]></title>
+  <description><![CDATA[Running Playwright in Azure CI.]]></description>
+  <link>https://blog.example.dev/azure-playwright</link>
+  <guid>hn-1</guid>
+  <category><![CDATA[Azure]]></category>
+  <category><![CDATA[Playwright]]></category>
+  <pubDate>Fri, 06 Nov 2026 09:00:00 GMT</pubDate>
+</item>
+</channel></rss>`;
+        return new Response(rssXml, {
+          status: 200,
+          headers: { "Content-Type": "application/rss+xml" },
         });
       }
 

@@ -340,110 +340,112 @@ async function discoverDevTo(
   return { items };
 }
 
-interface HashnodePostNode {
-  id?: string;
-  title?: string;
-  brief?: string;
-  url?: string;
-  publishedAt?: string;
-  views?: number;
-  tags?: Array<{ name?: string }>;
+function decodeXmlEntities(input: string): string {
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;|&apos;/g, "'")
+    .trim();
 }
 
-interface HashnodeResponse {
-  data?: {
-    publication?: {
-      posts?: {
-        edges?: Array<{ node?: HashnodePostNode }>;
-      };
-    };
-  };
+function extractXmlTag(block: string, tag: string): string {
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "i");
+  const match = block.match(re);
+  return match?.[1] ? decodeXmlEntities(match[1]) : "";
+}
+
+function extractXmlTags(block: string, tag: string): string[] {
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, "gi");
+  const results: string[] = [];
+  for (const match of block.matchAll(re)) {
+    const val = match[1] ? decodeXmlEntities(match[1]) : "";
+    if (val) results.push(val);
+  }
+  return results;
+}
+
+function normalizeHashnodeHost(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withScheme);
+    return parsed.host.toLowerCase();
+  } catch {
+    return trimmed.replace(/^https?:\/\//i, "").replace(/\/.*$/, "").toLowerCase();
+  }
 }
 
 async function discoverHashnode(
   options: DiscoverOptions,
   fetchFn: typeof fetch
 ): Promise<{ items: ActivityInput[]; skippedReason?: string }> {
-  const host = (options.hashnodeHost ?? process.env.HASHNODE_HOST ?? "").trim();
+  const rawHost = (options.hashnodeHost ?? process.env.HASHNODE_HOST ?? "").trim();
+  const host = normalizeHashnodeHost(rawHost);
   if (!host) {
     return { items: [], skippedReason: "HASHNODE_HOST not configured" };
   }
 
-  const first = Math.min(options.maxResults ?? 20, 50);
-  const query = `
-    query PublicationPosts($host: String!, $first: Int!) {
-      publication(host: $host) {
-        posts(first: $first) {
-          edges {
-            node {
-              id
-              title
-              brief
-              url
-              publishedAt
-              views
-              tags {
-                name
-              }
-            }
-          }
-        }
-      }
-    }
-  `;
+  const maxItems = Math.min(options.maxResults ?? 20, 50);
+  const rssUrl = `https://${host}/rss.xml`;
 
-  const res = await fetchFn("https://gql.hashnode.com/", {
-    method: "POST",
+  const res = await fetchFn(rssUrl, {
     headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
+      Accept: "application/rss+xml, application/xml, text/xml",
+      "User-Agent": "codingcat-devrel/0.1.0",
     },
-    body: JSON.stringify({ query, variables: { host, first } }),
   });
   if (!res.ok) {
-    throw new Error(`Hashnode GraphQL API returned HTTP ${res.status}`);
+    throw new Error(`Hashnode RSS feed (${rssUrl}) returned HTTP ${res.status}`);
   }
 
-  const payload = (await res.json()) as HashnodeResponse;
-  const edges = payload.data?.publication?.posts?.edges ?? [];
+  const xml = await res.text();
+  const itemMatches = xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi);
   const items: ActivityInput[] = [];
 
-  for (const edge of edges) {
-    const node = edge.node;
-    if (!node?.title || !node.url) {
+  for (const match of itemMatches) {
+    if (items.length >= maxItems) break;
+    const block = match[1] ?? "";
+    const title = extractXmlTag(block, "title");
+    const link = extractXmlTag(block, "link");
+    if (!title || !link) {
       continue;
     }
 
-    const activityDate = normalizeDatePrefix(node.publishedAt);
-    if (options.since && activityDate < options.since) {
+    const pubDateRaw = extractXmlTag(block, "pubDate");
+    const parsedDate = pubDateRaw ? new Date(pubDateRaw) : undefined;
+    const isoDate =
+      parsedDate && !Number.isNaN(parsedDate.getTime())
+        ? parsedDate.toISOString().slice(0, 10)
+        : normalizeDatePrefix(pubDateRaw);
+
+    if (options.since && isoDate < options.since) {
       continue;
     }
 
-    const rawTags = (node.tags ?? [])
-      .map((t) => t.name ?? "")
-      .filter((name) => name.length > 0);
-    const haystack = `${node.title} ${node.brief ?? ""} ${rawTags.join(" ")}`;
-
-    const metrics: { views?: number } = {};
-    if (typeof node.views === "number" && node.views >= 0) {
-      metrics.views = Math.trunc(node.views);
-    }
+    const description = extractXmlTag(block, "description") || title;
+    const guid = extractXmlTag(block, "guid");
+    const rawTags = extractXmlTags(block, "category");
+    const haystack = `${title} ${description} ${rawTags.join(" ")}`;
 
     const externalIds: Record<string, string> = {};
-    if (node.id) {
-      externalIds.hashnode = node.id;
+    if (guid) {
+      externalIds.hashnode = guid;
     }
 
     items.push({
       programs: inferPrograms(haystack, rawTags),
       activityType: "content-creation",
       contentType: "Articles",
-      title: node.title.slice(0, 200),
-      description: (node.brief || node.title).slice(0, 2000),
-      url: node.url,
-      activityDate,
+      title: title.slice(0, 200),
+      description: description.slice(0, 2000),
+      url: link,
+      activityDate: isoDate,
       tags: mergeTags(haystack, rawTags),
-      metrics,
+      metrics: {},
       source: "hashnode",
       status: "logged",
       externalIds,
