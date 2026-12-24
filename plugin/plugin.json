@@ -2,7 +2,7 @@
   "name": "codingcat-devrel",
   "displayName": "CodingCat DevRel",
   "description": "Local-first DevRel and Ambassador activity ledger, CodingCat.dev content discovery, multi-program exports (GDE, AWS, GitHub Stars, Cloudflare, MVP, Sanity), Advocu draft submission, and interactive MCP App UI.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "logo": "assets/logo.png",
   "author": {
     "name": "Alex Patterson (CodingCat.dev)",

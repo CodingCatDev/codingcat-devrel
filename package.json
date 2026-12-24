@@ -1,6 +1,6 @@
 {
   "name": "codingcat-devrel",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first DevRel and Ambassador activity reporting MCP server, CLI, and cross-agent plugin by CodingCat.dev.",
   "license": "MIT",
   "author": {

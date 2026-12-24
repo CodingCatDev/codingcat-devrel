@@ -81,7 +81,7 @@ describe("CLI parser and commands", () => {
 
     const verRun = createCapturedIo();
     expect(await runCli(["-v"], verRun.io)).toBe(0);
-    expect(verRun.stdout.join("\n").trim()).toBe("0.1.0");
+    expect(verRun.stdout.join("\n").trim()).toBe("0.1.1");
   });
 
   it("lists all registered adapters via CLI", async () => {
@@ -250,7 +250,7 @@ describe("MCP server registration, UI resource, and tool calls", () => {
 
   it("registers short snake_case tool names, Antigravity UI metadata, and MCP App HTML resource", async () => {
     const server = createDevRelMcpServer({ dataFile: ledgerPath });
-    const client = new Client({ name: "vitest-client", version: "0.1.0" });
+    const client = new Client({ name: "vitest-client", version: "0.1.1" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -417,7 +417,7 @@ describe("Live stdio JSON-RPC smoke test", () => {
       const initRes = await rpc(1, "initialize", {
         protocolVersion: "2024-11-05",
         capabilities: {},
-        clientInfo: { name: "stdio-smoke", version: "0.1.0" },
+        clientInfo: { name: "stdio-smoke", version: "0.1.1" },
       });
       expect(initRes.error).toBeUndefined();
 

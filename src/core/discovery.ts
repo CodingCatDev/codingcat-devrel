@@ -432,7 +432,7 @@ async function discoverHashnodeViaGraphql(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "application/json",
-    "User-Agent": "codingcat-devrel/0.1.0",
+    "User-Agent": "codingcat-devrel/0.1.1",
   };
   if (isConfiguredSecret(token)) {
     headers.Authorization = token.trim();
@@ -537,7 +537,7 @@ async function discoverHashnode(
   const res = await fetchFn(rssUrl, {
     headers: {
       Accept: "application/rss+xml, application/xml, text/xml",
-      "User-Agent": "codingcat-devrel/0.1.0",
+      "User-Agent": "codingcat-devrel/0.1.1",
     },
   });
   if (!res.ok) {

@@ -34,7 +34,7 @@ import {
 export const APP_RESOURCE_URI = "ui://codingcat-devrel/app.html";
 export const APP_RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 export const SERVER_NAME = "codingcat-devrel";
-export const SERVER_VERSION = "0.1.0";
+export const SERVER_VERSION = "0.1.1";
 
 export const REGISTERED_TOOL_NAMES = [
   "open_devrel_hub",
