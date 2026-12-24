@@ -1,0 +1,79 @@
+{
+  "name": "codingcat-devrel",
+  "version": "0.1.0",
+  "description": "Local-first DevRel and Ambassador activity reporting MCP server, CLI, and cross-agent plugin by CodingCat.dev.",
+  "license": "MIT",
+  "author": {
+    "name": "Alex Patterson (CodingCat.dev)",
+    "url": "https://codingcat.dev"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CodingCatDev/codingcat-devrel.git"
+  },
+  "homepage": "https://codingcat.dev",
+  "keywords": [
+    "devrel",
+    "mcp",
+    "model-context-protocol",
+    "gde",
+    "advocu",
+    "aws-community-builders",
+    "aws-heroes",
+    "github-stars",
+    "cloudflare-champions",
+    "codingcat"
+  ],
+  "type": "module",
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "codingcat-devrel": "./dist/cli.mjs"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.mjs",
+      "types": "./dist/index.d.ts"
+    },
+    "./core": {
+      "import": "./dist/core/index.mjs",
+      "types": "./dist/core/index.d.ts"
+    },
+    "./adapters": {
+      "import": "./dist/adapters/index.mjs",
+      "types": "./dist/adapters/index.d.ts"
+    },
+    "./mcp": {
+      "import": "./dist/mcp/server.mjs",
+      "types": "./dist/mcp/server.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "plugin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:mcp": "node dist/cli.mjs mcp",
+    "lint:style": "node scripts/check-style.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.7.5",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "codingcat-devrel",
+  "displayName": "CodingCat DevRel",
+  "description": "Local-first DevRel and Ambassador activity ledger, CodingCat.dev content discovery, multi-program exports (GDE, AWS, GitHub Stars, Cloudflare, MVP, Sanity), Advocu draft submission, and interactive MCP App UI.",
+  "version": "0.1.0",
+  "logo": "assets/logo.png",
+  "author": {
+    "name": "Alex Patterson (CodingCat.dev)",
+    "url": "https://codingcat.dev"
+  },
+  "homepage": "https://codingcat.dev",
+  "repository": "https://github.com/CodingCatDev/codingcat-devrel",
+  "suggestedPrompts": [
+    "Open the CodingCat DevRel Hub to review my quarterly activities and reach",
+    "Sync recent CodingCat.dev Blog Posts, Podcasts, Courses, and YouTube videos in dry-run mode",
+    "Preview GDE Advocu draft submissions and export my quarterly AWS Community Builders report"
+  ]
+}

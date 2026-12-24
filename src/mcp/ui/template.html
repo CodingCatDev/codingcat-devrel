@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CodingCat.dev DevRel Hub</title>
+  <style>
+    :root,
+    [data-theme="light"] {
+      --cc-bg: var(--color-background-primary, #FAF9FC);
+      --cc-surface: var(--color-background-secondary, #FFFFFF);
+      --cc-surface-alt: var(--color-background-tertiary, #F3EEF9);
+      --cc-text: var(--color-text-primary, #1D1528);
+      --cc-text-muted: var(--color-text-secondary, #5C4B75);
+      --cc-border: var(--color-border-primary, #E2D9F3);
+      --cc-plum: #2A1155;
+      --cc-purple: #7C3AED;
+      --cc-purple-hover: #6D28D9;
+      --cc-purple-soft: rgba(124, 58, 237, 0.12);
+      --cc-mint: #86EFAC;
+      --cc-mint-bg: rgba(134, 239, 172, 0.28);
+      --cc-mint-ink: #065F46;
+      --cc-coral: #F87171;
+      --cc-coral-bg: rgba(248, 113, 113, 0.16);
+      --cc-coral-ink: #991B1B;
+      --cc-shadow: 0 2px 10px rgba(29, 21, 40, 0.06);
+      --cc-font: var(--font-sans, "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      --cc-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    [data-theme="dark"] {
+      --cc-bg: var(--color-background-primary, #1D1528);
+      --cc-surface: var(--color-background-secondary, #261B36);
+      --cc-surface-alt: var(--color-background-tertiary, #2A1155);
+      --cc-text: var(--color-text-primary, #FAF9FC);
+      --cc-text-muted: var(--color-text-secondary, #C6B7DD);
+      --cc-border: var(--color-border-primary, #402E5C);
+      --cc-plum: #2A1155;
+      --cc-purple: #7C3AED;
+      --cc-purple-hover: #8B5CF6;
+      --cc-purple-soft: rgba(124, 58, 237, 0.24);
+      --cc-mint: #86EFAC;
+      --cc-mint-bg: rgba(134, 239, 172, 0.16);
+      --cc-mint-ink: #86EFAC;
+      --cc-coral: #F87171;
+      --cc-coral-bg: rgba(248, 113, 113, 0.18);
+      --cc-coral-ink: #F87171;
+      --cc-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--cc-bg);
+      color: var(--cc-text);
+      font-family: var(--cc-font);
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .hub-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 18px 18px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .hub-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 18px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #2A1155 0%, #1D1528 65%, #371B6E 100%);
+      color: #FAF9FC;
+      border: 1px solid rgba(124, 58, 237, 0.55);
+      box-shadow: var(--cc-shadow);
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: #7C3AED;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 10px rgba(124, 58, 237, 0.45);
+    }
+
+    .brand-title {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 750;
+      letter-spacing: -0.01em;
+      color: #FAF9FC;
+    }
+
+    .brand-subtitle {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: #D8CCF0;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      padding: 8px 13px;
+      cursor: pointer;
+      transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+    }
+
+    button:active {
+      transform: translateY(1px);
+    }
+
+    .btn-primary {
+      background: #7C3AED;
+      color: #FAF9FC;
+      border-color: #7C3AED;
+    }
+
+    .btn-primary:hover {
+      background: var(--cc-purple-hover);
+    }
+
+    .btn-mint {
+      background: #86EFAC;
+      color: #1D1528;
+      border-color: #86EFAC;
+    }
+
+    .btn-mint:hover {
+      filter: brightness(0.95);
+    }
+
+    .btn-ghost {
+      background: rgba(250, 249, 252, 0.1);
+      color: #FAF9FC;
+      border-color: rgba(250, 249, 252, 0.22);
+    }
+
+    .btn-ghost:hover {
+      background: rgba(250, 249, 252, 0.18);
+    }
+
+    .btn-outline {
+      background: var(--cc-surface);
+      color: var(--cc-text);
+      border-color: var(--cc-border);
+    }
+
+    .btn-outline:hover {
+      border-color: var(--cc-purple);
+      background: var(--cc-purple-soft);
+    }
+
+    .status-banner {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      border: 1px solid var(--cc-border);
+    }
+
+    .status-banner.visible {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .status-banner.success {
+      background: var(--cc-mint-bg);
+      color: var(--cc-mint-ink);
+      border-color: var(--cc-mint);
+    }
+
+    .status-banner.error {
+      background: var(--cc-coral-bg);
+      color: var(--cc-coral-ink);
+      border-color: var(--cc-coral);
+    }
+
+    .status-banner.info {
+      background: var(--cc-purple-soft);
+      color: var(--cc-text);
+      border-color: var(--cc-purple);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+    }
+
+    .kpi-card {
+      background: var(--cc-surface);
+      border: 1px solid var(--cc-border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: var(--cc-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--cc-text-muted);
+    }
+
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--cc-text);
+    }
+
+    .kpi-meta {
+      font-size: 12px;
+      color: var(--cc-text-muted);
+    }
+
+    .kpi-card.accent-purple {
+      border-top: 3px solid #7C3AED;
+    }
+
+    .kpi-card.accent-mint {
+      border-top: 3px solid #86EFAC;
+    }
+
+    .kpi-card.accent-coral {
+      border-top: 3px solid #F87171;
+    }
+
+    .panel {
+      background: var(--cc-surface);
+      border: 1px solid var(--cc-border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      box-shadow: var(--cc-shadow);
+    }
+
+    .panel-title {
+      margin: 0 0 10px;
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .filter-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .filter-pill {
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--cc-surface-alt);
+      color: var(--cc-text);
+      border: 1px solid var(--cc-border);
+    }
+
+    .filter-pill:hover {
+      border-color: var(--cc-purple);
+    }
+
+    .filter-pill.active {
+      background: #7C3AED;
+      color: #FAF9FC;
+      border-color: #7C3AED;
+    }
+
+    .search-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    input[type="text"],
+    input[type="url"],
+    input[type="date"],
+    input[type="number"],
+    select,
+    textarea {
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--cc-text);
+      background: var(--cc-bg);
+      border: 1px solid var(--cc-border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      outline: none;
+    }
+
+    input:focus,
+    select:focus,
+    textarea:focus {
+      border-color: #7C3AED;
+      box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.22);
+    }
+
+    .search-input {
+      flex: 1 1 220px;
+    }
+
+    .quarter-select {
+      min-width: 148px;
+    }
+
+    .collapsible-form {
+      display: none;
+    }
+
+    .collapsible-form.open {
+      display: block;
+    }
+
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field.full {
+      grid-column: 1 / -1;
+    }
+
+    .field label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--cc-text-muted);
+    }
+
+    .program-checks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .program-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 9px;
+      border-radius: 8px;
+      background: var(--cc-bg);
+      border: 1px solid var(--cc-border);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .form-actions {
+      margin-top: 12px;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    .ledger-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .activity-card {
+      padding: 13px 14px;
+      border-radius: 10px;
+      background: var(--cc-bg);
+      border: 1px solid var(--cc-border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .activity-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .activity-title-link {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--cc-text);
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .activity-title-link:hover {
+      color: #7C3AED;
+      text-decoration: underline;
+    }
+
+    .activity-meta-line {
+      font-size: 12px;
+      color: var(--cc-text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .activity-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--cc-text-muted);
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .pill-program {
+      background: var(--cc-purple-soft);
+      color: var(--cc-text);
+      border: 1px solid rgba(124, 58, 237, 0.4);
+    }
+
+    .pill-status-submitted {
+      background: var(--cc-mint-bg);
+      color: var(--cc-mint-ink);
+      border: 1px solid var(--cc-mint);
+    }
+
+    .pill-status-error {
+      background: var(--cc-coral-bg);
+      color: var(--cc-coral-ink);
+      border: 1px solid var(--cc-coral);
+    }
+
+    .pill-status-default {
+      background: var(--cc-surface-alt);
+      color: var(--cc-text-muted);
+      border: 1px solid var(--cc-border);
+    }
+
+    .pill-tag {
+      background: var(--cc-surface);
+      color: var(--cc-text-muted);
+      border: 1px solid var(--cc-border);
+      font-weight: 500;
+    }
+
+    .reach-stat {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cc-mint-ink);
+      background: var(--cc-mint-bg);
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .export-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .export-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .export-preview-wrap {
+      margin-top: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .export-preview-wrap.open {
+      display: flex;
+    }
+
+    .export-preview-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--cc-text-muted);
+    }
+
+    .export-preview {
+      margin: 0;
+      padding: 12px;
+      border-radius: 8px;
+      background: var(--cc-bg);
+      border: 1px solid var(--cc-border);
+      font-family: var(--cc-mono);
+      font-size: 12px;
+      max-height: 280px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 28px 16px;
+      color: var(--cc-text-muted);
+      border: 1px dashed var(--cc-border);
+      border-radius: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hub-shell">
+    <header class="hub-header">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="4" width="18" height="16" rx="4" stroke="#FAF9FC" stroke-width="2" />
+            <path d="M7.5 10L10.5 12.5L7.5 15" stroke="#86EFAC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <line x1="12.5" y1="15" x2="16.5" y2="15" stroke="#FAF9FC" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">CodingCat.dev DevRel Hub</h1>
+          <p class="brand-subtitle">Local-first Ambassador reporting for Courses, Podcasts, Blog Posts, Diagrams, Talks, and Open Source</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="toggle-log-btn" class="btn-mint" type="button">+ Log Activity</button>
+        <button id="refresh-btn" class="btn-ghost" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <div id="status-banner" class="status-banner" role="status" aria-live="polite">
+      <span id="status-text"></span>
+      <button id="dismiss-status-btn" class="btn-outline" type="button" style="padding: 3px 8px; font-size: 11px;">Close</button>
+    </div>
+
+    <section class="kpi-grid" aria-label="Activity summary metrics">
+      <div class="kpi-card accent-purple">
+        <span class="kpi-label">Total Activities</span>
+        <span id="kpi-total" class="kpi-value">0</span>
+        <span id="kpi-range" class="kpi-meta">All logged items</span>
+      </div>
+      <div class="kpi-card accent-mint">
+        <span class="kpi-label">Total Reach</span>
+        <span id="kpi-reach" class="kpi-value">0</span>
+        <span class="kpi-meta">Readers, views, attendees, impact</span>
+      </div>
+      <div class="kpi-card accent-purple">
+        <span class="kpi-label">GDE (Advocu)</span>
+        <span id="kpi-gde" class="kpi-value">0</span>
+        <span class="kpi-meta">Google Developer Experts</span>
+      </div>
+      <div class="kpi-card accent-coral">
+        <span class="kpi-label">AWS / GitHub / Cloudflare</span>
+        <span id="kpi-other" class="kpi-value">0</span>
+        <span id="kpi-other-detail" class="kpi-meta">AWS 0, GitHub 0, Cloudflare 0</span>
+      </div>
+    </section>
+
+    <section id="log-form-panel" class="panel collapsible-form" aria-label="Quick log activity">
+      <h2 class="panel-title">
+        <span>Log New DevRel Activity</span>
+        <button id="cancel-log-btn" class="btn-outline" type="button" style="padding: 4px 9px; font-size: 12px;">Hide</button>
+      </h2>
+      <form id="log-activity-form">
+        <div class="form-grid">
+          <div class="field full">
+            <label for="f-title">Title (required)</label>
+            <input id="f-title" type="text" required minlength="3" maxlength="200" placeholder="Building Local-First MCP Apps with CodingCat.dev" />
+          </div>
+          <div class="field">
+            <label for="f-url">URL</label>
+            <input id="f-url" type="url" placeholder="https://codingcat.dev/post/..." />
+          </div>
+          <div class="field">
+            <label for="f-date">Activity Date</label>
+            <input id="f-date" type="date" required />
+          </div>
+          <div class="field">
+            <label for="f-type">Activity Type</label>
+            <select id="f-type">
+              <option value="content-creation">content-creation</option>
+              <option value="public-speaking">public-speaking</option>
+              <option value="workshop">workshop</option>
+              <option value="mentoring">mentoring</option>
+              <option value="product-feedback-given">product-feedback-given</option>
+              <option value="interaction-with-googlers">interaction-with-googlers</option>
+              <option value="stories">stories</option>
+              <option value="open-source">open-source</option>
+              <option value="community">community</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-content-type">Content Type</label>
+            <select id="f-content-type">
+              <option value="Articles">Articles</option>
+              <option value="Videos">Videos</option>
+              <option value="Podcasts">Podcasts</option>
+              <option value="Courses">Courses</option>
+              <option value="Talks">Talks</option>
+              <option value="Demos">Demos</option>
+              <option value="Code contribution">Code contribution</option>
+              <option value="Newsletters">Newsletters</option>
+              <option value="Books">Books</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-readers">Reach (Readers / Views / Attendees)</label>
+            <input id="f-readers" type="number" min="0" step="1" placeholder="250" />
+          </div>
+          <div class="field">
+            <label for="f-tags">Tags (comma-separated)</label>
+            <input id="f-tags" type="text" placeholder="Gemini, Firebase, Cloudflare" />
+          </div>
+          <div class="field full">
+            <label>Programs</label>
+            <div id="f-programs" class="program-checks"></div>
+          </div>
+          <div class="field full">
+            <label for="f-description">Description</label>
+            <textarea id="f-description" rows="2" placeholder="Concise summary of the Blog Post, Course, Episode, Diagram, or Talk."></textarea>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button id="submit-log-btn" class="btn-primary" type="submit">Save to Local Ledger</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel" aria-label="Filter activities">
+      <div class="filter-controls">
+        <div id="program-pills" class="pill-row"></div>
+        <div class="search-row">
+          <input id="search-input" class="search-input" type="text" placeholder="Search titles, descriptions, tags, or URLs..." />
+          <select id="quarter-select" class="quarter-select" aria-label="Quarter filter">
+            <option value="">All Quarters</option>
+          </select>
+          <button id="apply-filter-btn" class="btn-outline" type="button">Filter</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Export reports">
+      <div class="export-bar">
+        <div>
+          <strong style="font-size: 14px;">1-Click Program Export</strong>
+          <div style="font-size: 12px; color: var(--cc-text-muted);">Generate portal-ready reports for GDE, AWS, GitHub Stars, Cloudflare, MVP, or Sanity.</div>
+        </div>
+        <div class="export-controls">
+          <select id="export-program-select" aria-label="Export program"></select>
+          <button data-export-format="markdown" class="btn-outline export-btn" type="button">Export Markdown</button>
+          <button data-export-format="csv" class="btn-outline export-btn" type="button">Export CSV</button>
+          <button data-export-format="json" class="btn-outline export-btn" type="button">Export JSON</button>
+        </div>
+      </div>
+      <div id="export-preview-wrap" class="export-preview-wrap">
+        <div class="export-preview-header">
+          <span id="export-filename">report.md</span>
+          <div style="display: flex; gap: 6px;">
+            <button id="copy-export-btn" class="btn-primary" type="button" style="padding: 4px 10px; font-size: 12px;">Copy</button>
+            <button id="close-export-btn" class="btn-outline" type="button" style="padding: 4px 10px; font-size: 12px;">Hide</button>
+          </div>
+        </div>
+        <pre id="export-preview" class="export-preview"></pre>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Activity ledger">
+      <h2 class="panel-title">
+        <span>Activity Ledger</span>
+        <span id="ledger-count-label" style="font-size: 12px; font-weight: 500; color: var(--cc-text-muted);">0 shown</span>
+      </h2>
+      <div id="ledger-list" class="ledger-list">
+        <div class="empty-state">Loading CodingCat.dev DevRel ledger...</div>
+      </div>
+    </section>
+  </div>
+  <!-- __APP_BUNDLE__ -->
+</body>
+</html>
