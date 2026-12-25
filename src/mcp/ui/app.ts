@@ -111,7 +111,7 @@ const state: HubState = {
   hasInitialResult: false,
 };
 
-const app = new App({ name: "CodingCat DevRel Hub", version: "0.2.0" }, {});
+const app = new App({ name: "CodingCat DevRel Hub", version: "0.2.1" }, {});
 
 function byId<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;

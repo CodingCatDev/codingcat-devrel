@@ -195,17 +195,50 @@ function readWranglerOAuthToken(customPath?: string): string | undefined {
   }
 }
 
-function resolveCloudflareToken(options: SyncMetricsOptions): string | undefined {
+class CloudflareAnalyticsError extends Error {
+  readonly isAuthError: boolean;
+
+  constructor(message: string, isAuthError = false) {
+    super(message);
+    this.name = "CloudflareAnalyticsError";
+    this.isAuthError = isAuthError;
+  }
+}
+
+function isCloudflareAuthzMessage(message?: string, code?: string): boolean {
+  if (code && /auth/i.test(code)) {
+    return true;
+  }
+  if (!message) {
+    return false;
+  }
+  return /\b(authz|permission|unauthorized|forbidden|authentication|not authorized|access denied)\b/i.test(
+    message
+  );
+}
+
+function resolveCloudflareTokenCandidates(options: SyncMetricsOptions): string[] {
+  const candidates: string[] = [];
+  const add = (value: string | undefined): void => {
+    if (!isConfiguredSecret(value)) {
+      return;
+    }
+    const trimmed = value!.trim();
+    if (!candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
   if (isConfiguredSecret(options.cloudflareToken)) {
-    return options.cloudflareToken!.trim();
+    add(options.cloudflareToken);
+  } else if (isConfiguredSecret(process.env.CLOUDFLARE_ANALYTICS_TOKEN)) {
+    add(process.env.CLOUDFLARE_ANALYTICS_TOKEN);
+  } else {
+    add(process.env.CLOUDFLARE_API_TOKEN);
   }
-  if (isConfiguredSecret(process.env.CLOUDFLARE_ANALYTICS_TOKEN)) {
-    return process.env.CLOUDFLARE_ANALYTICS_TOKEN!.trim();
-  }
-  if (isConfiguredSecret(process.env.CLOUDFLARE_API_TOKEN)) {
-    return process.env.CLOUDFLARE_API_TOKEN!.trim();
-  }
-  return readWranglerOAuthToken(options.wranglerConfigPath);
+
+  add(readWranglerOAuthToken(options.wranglerConfigPath));
+  return candidates;
 }
 
 async function resolveCloudflareZoneId(
@@ -226,7 +259,10 @@ async function resolveCloudflareZoneId(
     },
   });
   if (!response.ok) {
-    throw new Error(`Cloudflare zone lookup failed (HTTP ${response.status})`);
+    throw new CloudflareAnalyticsError(
+      `Cloudflare zone lookup failed (HTTP ${response.status})`,
+      response.status === 401 || response.status === 403
+    );
   }
   const payload = (await response.json()) as {
     success?: boolean;
@@ -311,28 +347,34 @@ async function fetchCloudflarePathVisits(
   });
 
   if (!response.ok) {
-    throw new Error(`Cloudflare GraphQL API returned HTTP ${response.status}`);
+    throw new CloudflareAnalyticsError(
+      `Cloudflare GraphQL API returned HTTP ${response.status}`,
+      response.status === 401 || response.status === 403
+    );
   }
 
   const payload = (await response.json()) as {
     data?: {
       viewer?: {
         zones?: Array<{
-          httpRequestsAdaptiveGroups?: CloudflareAdaptiveGroup[];
-        }>;
-      };
+          httpRequestsAdaptiveGroups?: CloudflareAdaptiveGroup[] | null;
+        }> | null;
+      } | null;
     };
-    errors?: Array<{ message?: string }>;
+    errors?: Array<{ message?: string; extensions?: { code?: string } }>;
   };
 
-  if (payload.errors && payload.errors.length > 0 && !payload.data?.viewer?.zones?.length) {
+  const groups = payload.data?.viewer?.zones?.[0]?.httpRequestsAdaptiveGroups ?? undefined;
+  if (payload.errors && payload.errors.length > 0 && (!groups || groups.length === 0)) {
     const messages = payload.errors.map((e) => e.message ?? "GraphQL error").join("; ");
-    throw new Error(`Cloudflare GraphQL error: ${messages}`);
+    const isAuthError = payload.errors.some((e) =>
+      isCloudflareAuthzMessage(e.message, e.extensions?.code)
+    );
+    throw new CloudflareAnalyticsError(`Cloudflare GraphQL error: ${messages}`, isAuthError);
   }
 
   const visitsByPath = new Map<string, number>();
-  const groups = payload.data?.viewer?.zones?.[0]?.httpRequestsAdaptiveGroups ?? [];
-  for (const group of groups) {
+  for (const group of groups ?? []) {
     const rawPath = group.dimensions?.clientRequestPath;
     if (!rawPath) {
       continue;
@@ -813,6 +855,13 @@ export async function syncMetricsToLedger(
               if (stats.comments !== undefined) {
                 state.metrics.comments = stats.comments;
               }
+              const hasWebSnapshot = hasRealHistoryFrom(
+                state.activity,
+                new Set(["cloudflare", "posthog"])
+              );
+              if (state.metrics.readers === 300 && !hasWebSnapshot) {
+                delete state.metrics.readers;
+              }
               state.metricsHistory.push({
                 capturedAt,
                 source: "youtube",
@@ -880,26 +929,57 @@ export async function syncMetricsToLedger(
 
   // 3. Cloudflare Zone GraphQL Analytics
   if (requestedSources.includes("cloudflare")) {
-    const cfToken = resolveCloudflareToken(options);
-    if (!cfToken) {
+    const cfTokens = resolveCloudflareTokenCandidates(options);
+    if (cfTokens.length === 0) {
       sourcesSkipped.cloudflare =
         "CLOUDFLARE_ANALYTICS_TOKEN, CLOUDFLARE_API_TOKEN, or Wrangler OAuth token not configured";
     } else {
       sourcesChecked.push("cloudflare");
       try {
-        const zoneId = await resolveCloudflareZoneId(
-          cfToken,
-          domain,
-          options.cloudflareZoneId ?? process.env.CLOUDFLARE_ZONE_ID,
-          fetchFn
-        );
-        const visitsByPath = await fetchCloudflarePathVisits(
-          cfToken,
-          zoneId,
-          windowDays,
-          now,
-          fetchFn
-        );
+        const configuredZoneId = options.cloudflareZoneId ?? process.env.CLOUDFLARE_ZONE_ID;
+        let resolvedZoneId: string | undefined = isConfiguredSecret(configuredZoneId)
+          ? configuredZoneId!.trim()
+          : undefined;
+        let visitsByPath: Map<string, number> | undefined;
+        let lastError: unknown;
+
+        for (let i = 0; i < cfTokens.length; i += 1) {
+          const cfToken = cfTokens[i]!;
+          const hasFallback = i + 1 < cfTokens.length;
+          try {
+            if (!resolvedZoneId) {
+              resolvedZoneId = await resolveCloudflareZoneId(
+                cfToken,
+                domain,
+                undefined,
+                fetchFn
+              );
+            }
+            visitsByPath = await fetchCloudflarePathVisits(
+              cfToken,
+              resolvedZoneId,
+              windowDays,
+              now,
+              fetchFn
+            );
+            lastError = undefined;
+            break;
+          } catch (error) {
+            lastError = error;
+            const isAuthRetryable =
+              error instanceof CloudflareAnalyticsError && error.isAuthError;
+            if (!isAuthRetryable || !hasFallback) {
+              throw error;
+            }
+          }
+        }
+
+        if (lastError) {
+          throw lastError;
+        }
+        if (!visitsByPath) {
+          throw new Error("Cloudflare analytics returned no visit data");
+        }
 
         for (const state of states.values()) {
           const pathname = normalizeDomainPath(
@@ -1170,8 +1250,15 @@ export async function syncMetricsToLedger(
     const newReach = getActivityReach(updatedCandidate);
 
     if (!dryRun) {
+      const metricsPatch: ActivityMetrics = { ...state.metrics };
+      if (
+        state.activity.metrics.readers !== undefined &&
+        state.metrics.readers === undefined
+      ) {
+        metricsPatch.readers = undefined;
+      }
       ledger.update(state.activity.id, {
-        metrics: state.metrics,
+        metrics: metricsPatch,
         metricsHistory: state.metricsHistory,
         isCrossPost: state.isCrossPost,
         canonicalParentId: state.canonicalParentId,

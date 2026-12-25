@@ -207,6 +207,230 @@ describe("syncMetricsToLedger analytics engine", () => {
     expect(v52.metrics.comments).toBe(12);
   });
 
+  it("strips legacy D1 readers: 300 placeholder on YouTube videos even when prior youtube snapshot exists, while preserving web snapshots", async () => {
+    const ledger = new ActivityLedger(ledgerPath);
+
+    ledger.add({
+      id: "yt-legacy-d1",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Videos",
+      title: "Google Killed Gemini Hydrogen After 5 Weeks (Helium)",
+      url: "https://www.youtube.com/watch?v=ULgcyo2N0lc",
+      activityDate: "2026-12-19",
+      metrics: { readers: 300, views: 525, likes: 2, comments: 0 },
+      metricsHistory: [
+        {
+          capturedAt: "2026-12-25T00:10:50.611Z",
+          source: "youtube",
+          views: 525,
+        },
+      ],
+      source: "d1-migration",
+      externalIds: { youtube: "ULgcyo2N0lc" },
+    });
+
+    ledger.add({
+      id: "yt-with-web-history",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Videos",
+      title: "Video With Verified Cloudflare Web Snapshot",
+      url: "https://www.youtube.com/watch?v=U0stIUmgGoo",
+      activityDate: "2026-12-19",
+      metrics: { readers: 300, views: 275 },
+      metricsHistory: [
+        {
+          capturedAt: "2026-12-24T00:00:00.000Z",
+          source: "cloudflare",
+          readers: 300,
+          windowDays: 28,
+        },
+      ],
+      source: "d1-migration",
+      externalIds: { youtube: "U0stIUmgGoo" },
+    });
+
+    const mockFetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("googleapis.com/youtube/v3/videos")) {
+        return mockJsonResponse({
+          items: [
+            {
+              id: "ULgcyo2N0lc",
+              statistics: { viewCount: "525", likeCount: "2", commentCount: "0" },
+            },
+            {
+              id: "U0stIUmgGoo",
+              statistics: { viewCount: "275", likeCount: "3", commentCount: "0" },
+            },
+          ],
+        });
+      }
+      return mockJsonResponse({ error: "unexpected" }, 404);
+    });
+
+    const result = await syncMetricsToLedger(ledger, {
+      sources: ["youtube"],
+      youtubeApiKey: "test-yt-key",
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      now: fixedNow,
+    });
+
+    expect(result.errors).toEqual([]);
+    const cleaned = ledger.getById("yt-legacy-d1")!;
+    expect(cleaned.metrics.readers).toBeUndefined();
+    expect("readers" in cleaned.metrics).toBe(false);
+    expect(cleaned.metrics.views).toBe(525);
+    expect(getActivityReach(cleaned)).toBe(525);
+
+    const preserved = ledger.getById("yt-with-web-history")!;
+    expect(preserved.metrics.readers).toBe(300);
+    expect(preserved.metrics.views).toBe(275);
+    expect(getActivityReach(preserved)).toBe(575);
+  });
+
+  it("falls back to Wrangler OAuth when primary Cloudflare token returns GraphQL authz error or HTTP 403", async () => {
+    const ledger = new ActivityLedger(ledgerPath);
+    const wranglerToml = path.join(tmpDir, "wrangler-fallback.toml");
+    writeFileSync(wranglerToml, 'oauth_token = "wrangler-oauth-analytics-token"\n', "utf8");
+
+    ledger.add({
+      id: "cf-fallback-post",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Articles",
+      title: "Gemini Decision 2 in Production",
+      url: "https://codingcat.dev/post/gemini-decision-2",
+      activityDate: "2026-12-17",
+      metrics: { readers: 250 },
+      source: "sanity",
+    });
+
+    const graphqlAuthHeaders: string[] = [];
+    let zoneLookups = 0;
+
+    const mockFetch = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input.toString();
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+
+      if (url.includes("/client/v4/zones?name=codingcat.dev")) {
+        zoneLookups += 1;
+        return mockJsonResponse({
+          success: true,
+          result: [{ id: "zone-fallback-1", name: "codingcat.dev" }],
+        });
+      }
+
+      if (url === "https://api.cloudflare.com/client/v4/graphql") {
+        graphqlAuthHeaders.push(auth);
+        if (auth === "Bearer low-scope-cf-token") {
+          return mockJsonResponse({
+            data: { viewer: { zones: [{ httpRequestsAdaptiveGroups: null }] } },
+            errors: [
+              {
+                message:
+                  "Actor 'com.cloudflare.api.token.test' does not have permission 'com.cloudflare.api.account.zone.analytics.read'",
+                extensions: { code: "authz" },
+              },
+            ],
+          });
+        }
+        if (auth === "Bearer wrangler-oauth-analytics-token") {
+          return mockJsonResponse({
+            data: {
+              viewer: {
+                zones: [
+                  {
+                    httpRequestsAdaptiveGroups: [
+                      {
+                        sum: { visits: 412 },
+                        dimensions: { clientRequestPath: "/post/gemini-decision-2" },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          });
+        }
+      }
+
+      return mockJsonResponse({ error: "unexpected" }, 404);
+    });
+
+    const result = await syncMetricsToLedger(ledger, {
+      sources: ["cloudflare"],
+      cloudflareToken: "low-scope-cf-token",
+      wranglerConfigPath: wranglerToml,
+      fetchImpl: mockFetch as unknown as typeof fetch,
+      now: fixedNow,
+    });
+
+    expect(result.errors).toEqual([]);
+    expect(zoneLookups).toBe(1);
+    expect(graphqlAuthHeaders).toEqual([
+      "Bearer low-scope-cf-token",
+      "Bearer wrangler-oauth-analytics-token",
+    ]);
+
+    const updated = ledger.getById("cf-fallback-post")!;
+    expect(updated.metrics.readers).toBe(412);
+    expect(getActivityReach(updated)).toBe(412);
+
+    // Also verify HTTP 403 fallback path
+    const ledger403 = new ActivityLedger(path.join(tmpDir, "ledger-403.json"));
+    ledger403.add({
+      id: "cf-403-post",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Articles",
+      title: "Cloudflare HTTP 403 Fallback Test",
+      url: "https://codingcat.dev/post/cf-403-fallback",
+      activityDate: "2026-12-10",
+      metrics: { readers: 250 },
+      source: "sanity",
+    });
+
+    const mockFetch403 = vi.fn(async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === "string" ? input : input.toString();
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+      if (url === "https://api.cloudflare.com/client/v4/graphql") {
+        if (auth === "Bearer low-scope-cf-token") {
+          return mockJsonResponse({ error: "forbidden" }, 403);
+        }
+        return mockJsonResponse({
+          data: {
+            viewer: {
+              zones: [
+                {
+                  httpRequestsAdaptiveGroups: [
+                    {
+                      sum: { visits: 189 },
+                      dimensions: { clientRequestPath: "/post/cf-403-fallback" },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        });
+      }
+      return mockJsonResponse({ error: "unexpected" }, 404);
+    });
+
+    const res403 = await syncMetricsToLedger(ledger403, {
+      sources: ["cloudflare"],
+      cloudflareToken: "low-scope-cf-token",
+      cloudflareZoneId: "zone-403",
+      wranglerConfigPath: wranglerToml,
+      fetchImpl: mockFetch403 as unknown as typeof fetch,
+      now: fixedNow,
+    });
+    expect(res403.errors).toEqual([]);
+    expect(ledger403.getById("cf-403-post")?.metrics.readers).toBe(189);
+  });
+
   it("syncs Cloudflare GraphQL analytics with Wrangler OAuth fallback, 29-day clamp, placeholder replacement, and non-shrinking totals", async () => {
     const ledger = new ActivityLedger(ledgerPath);
     const wranglerToml = path.join(tmpDir, "default.toml");
