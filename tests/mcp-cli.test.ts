@@ -7,11 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { formatCliHelp, parseCliArgs, runCli, type CliIo } from "../src/cli/index.js";
+import { ADVOCU_DRAFTS_URL, ActivityLedger } from "../src/core/index.js";
 import {
   APP_RESOURCE_MIME_TYPE,
   APP_RESOURCE_URI,
   createDevRelMcpServer,
   REGISTERED_TOOL_NAMES,
+  SERVER_VERSION,
 } from "../src/mcp/server.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -77,11 +79,17 @@ describe("CLI parser and commands", () => {
 
     const helpRun = createCapturedIo();
     expect(await runCli(["--help"], helpRun.io)).toBe(0);
-    expect(helpRun.stdout.join("\n")).toContain("codingcat-devrel");
+    const helpOut = helpRun.stdout.join("\n");
+    expect(helpOut).toContain("codingcat-devrel");
+    expect(helpOut).toContain("metrics");
+    expect(helpOut).toContain("--min-age");
+    expect(helpOut).toContain("--min-reach");
+    expect(helpOut).toContain("--patch-metrics");
 
     const verRun = createCapturedIo();
     expect(await runCli(["-v"], verRun.io)).toBe(0);
-    expect(verRun.stdout.join("\n").trim()).toBe("0.1.1");
+    expect(verRun.stdout.join("\n").trim()).toBe("0.2.0");
+    expect(SERVER_VERSION).toBe("0.2.0");
   });
 
   it("lists all registered adapters via CLI", async () => {
@@ -222,10 +230,193 @@ describe("CLI parser and commands", () => {
       dryRun: boolean;
       attempted: number;
       succeeded: number;
+      draftsPortalUrl: string;
+      skipped: unknown[];
     };
     expect(submitData.dryRun).toBe(true);
     expect(submitData.attempted).toBe(1);
     expect(submitData.succeeded).toBe(1);
+    expect(submitData.draftsPortalUrl).toBe(ADVOCU_DRAFTS_URL);
+    expect(Array.isArray(submitData.skipped)).toBe(true);
+
+    // Non-JSON submit prints drafts portal reminder
+    const submitTextRun = createCapturedIo();
+    expect(
+      await runCli(["submit", "--data-file", ledgerPath, "--program", "gde"], submitTextRun.io)
+    ).toBe(0);
+    expect(submitTextRun.stdout.join("\n")).toContain(ADVOCU_DRAFTS_URL);
+  });
+
+  it("runs CLI metrics --dry-run and enforces submit GDE maturity, reach, cross-post, and patch-metrics flags", async () => {
+    const ledger = new ActivityLedger(ledgerPath);
+    const today = new Date().toISOString().slice(0, 10);
+
+    // Canonical CodingCat.dev post + DEV.to cross-post mirror for crosspost rollup
+    const canonical = ledger.add({
+      title: "Firebase AI Logic Deep Dive",
+      url: "https://codingcat.dev/post/firebase-ai-logic",
+      activityDate: "2026-10-10",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Articles",
+      description: "Comprehensive Firebase AI Logic tutorial built with CodingCat.dev examples.",
+      metrics: { readers: 120 },
+      source: "sanity",
+      status: "logged",
+    }).record;
+
+    ledger.add({
+      title: "Firebase AI Logic Deep Dive",
+      url: "https://dev.to/codingcatdev/firebase-ai-logic",
+      activityDate: "2026-10-12",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Articles",
+      description: "Original: https://codingcat.dev/post/firebase-ai-logic",
+      metrics: { views: 85 },
+      source: "devto",
+      status: "logged",
+    });
+
+    // Maturing item (< 14 days old)
+    ledger.add({
+      title: "Brand New Gemini Release Guide",
+      url: "https://codingcat.dev/post/new-gemini-release",
+      activityDate: today,
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Articles",
+      description: "Freshly published Gemini guide waiting 14 days for analytics to settle.",
+      metrics: { readers: 240 },
+      source: "sanity",
+      status: "logged",
+    });
+
+    // Low-reach item (< 50 audience floor)
+    ledger.add({
+      title: "Short Firebase Tip Post",
+      url: "https://codingcat.dev/post/short-firebase-tip",
+      activityDate: "2026-10-01",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Articles",
+      description: "A short Firebase tip post below the 50 real audience threshold.",
+      metrics: { readers: 18 },
+      source: "sanity",
+      status: "logged",
+    });
+
+    // Already-submitted item eligible for PATCH (>= 2x and >= +500)
+    ledger.add({
+      title: "Angular Signals Architecture Guide",
+      url: "https://codingcat.dev/post/angular-signals-guide",
+      activityDate: "2026-09-15",
+      programs: ["gde"],
+      activityType: "content-creation",
+      contentType: "Articles",
+      description: "Production Angular Signals guide with real metrics growth.",
+      metrics: { readers: 1400 },
+      lastAdvocuReportedReach: 400,
+      externalIds: { advocu: "adv-999" },
+      source: "sanity",
+      status: "submitted",
+    });
+
+    // 1. CLI metrics --dry-run (safe preview, does not write)
+    const metricsDryRun = createCapturedIo();
+    expect(
+      await runCli(
+        ["metrics", "--data-file", ledgerPath, "--sources", "crosspost", "--days", "28", "--dry-run", "--json"],
+        metricsDryRun.io
+      )
+    ).toBe(0);
+    const metricsData = JSON.parse(metricsDryRun.stdout.join("\n")) as {
+      dryRun: boolean;
+      sourcesChecked: string[];
+      crossPostsLinked: number;
+    };
+    expect(metricsData.dryRun).toBe(true);
+    expect(metricsData.sourcesChecked).toEqual(["crosspost"]);
+    expect(metricsData.crossPostsLinked).toBe(1);
+
+    // Confirm dry-run did not mutate ledger
+    expect(new ActivityLedger(ledgerPath).getById(canonical.id)?.metrics.crossPostViews).toBeUndefined();
+
+    // 2. CLI metrics live crosspost rollup
+    const metricsLive = createCapturedIo();
+    expect(
+      await runCli(
+        ["metrics", "--data-file", ledgerPath, "--sources", "crosspost"],
+        metricsLive.io
+      )
+    ).toBe(0);
+    expect(metricsLive.stdout.join("\n")).toContain("[LIVE] Metrics sync:");
+    expect(new ActivityLedger(ledgerPath).getById(canonical.id)?.metrics.crossPostViews).toBe(85);
+
+    // 3. CLI submit default GDE gates (min-age 14, min-reach 50, skip cross-posts)
+    const submitGated = createCapturedIo();
+    expect(
+      await runCli(["submit", "--data-file", ledgerPath, "--program", "gde", "--json"], submitGated.io)
+    ).toBe(0);
+    const gatedData = JSON.parse(submitGated.stdout.join("\n")) as {
+      dryRun: boolean;
+      attempted: number;
+      skipped: Array<{ title: string; reason: string }>;
+      draftsPortalUrl: string;
+    };
+    expect(gatedData.dryRun).toBe(true);
+    expect(gatedData.attempted).toBe(1);
+    expect(gatedData.skipped.length).toBe(3);
+    expect(gatedData.draftsPortalUrl).toBe(ADVOCU_DRAFTS_URL);
+
+    // 4. CLI submit with --include-maturing --min-reach 0 --include-cross-posts
+    const submitRelaxed = createCapturedIo();
+    expect(
+      await runCli(
+        [
+          "submit",
+          "--data-file",
+          ledgerPath,
+          "--program",
+          "gde",
+          "--include-maturing",
+          "--min-reach",
+          "0",
+          "--include-cross-posts",
+          "--json",
+        ],
+        submitRelaxed.io
+      )
+    ).toBe(0);
+    const relaxedData = JSON.parse(submitRelaxed.stdout.join("\n")) as {
+      dryRun: boolean;
+      attempted: number;
+      skipped: unknown[];
+    };
+    expect(relaxedData.dryRun).toBe(true);
+    expect(relaxedData.attempted).toBe(4);
+    expect(relaxedData.skipped.length).toBe(0);
+
+    // 5. CLI submit --patch-metrics (dry-run default)
+    const patchRun = createCapturedIo();
+    expect(
+      await runCli(
+        ["submit", "--data-file", ledgerPath, "--program", "gde", "--patch-metrics", "--json"],
+        patchRun.io
+      )
+    ).toBe(0);
+    const patchData = JSON.parse(patchRun.stdout.join("\n")) as {
+      dryRun: boolean;
+      patchMetrics: boolean;
+      attempted: number;
+      succeeded: number;
+      results: Array<{ remoteId?: string }>;
+    };
+    expect(patchData.dryRun).toBe(true);
+    expect(patchData.patchMetrics).toBe(true);
+    expect(patchData.attempted).toBe(1);
+    expect(patchData.succeeded).toBe(1);
+    expect(patchData.results[0]?.remoteId).toBe("adv-999");
   });
 
   it("returns exit code 1 for unknown command", async () => {
@@ -248,9 +439,9 @@ describe("MCP server registration, UI resource, and tool calls", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it("registers short snake_case tool names, Antigravity UI metadata, and MCP App HTML resource", async () => {
+  it("registers all 8 short snake_case tool names, Antigravity UI metadata, and MCP App HTML resource", async () => {
     const server = createDevRelMcpServer({ dataFile: ledgerPath });
-    const client = new Client({ name: "vitest-client", version: "0.1.1" });
+    const client = new Client({ name: "vitest-client", version: "0.2.0" });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -258,10 +449,13 @@ describe("MCP server registration, UI resource, and tool calls", () => {
     try {
       const { tools } = await client.listTools();
       const toolNames = tools.map((t) => t.name);
+      expect(REGISTERED_TOOL_NAMES).toHaveLength(8);
+      expect(tools).toHaveLength(8);
       expect(toolNames).toEqual(expect.arrayContaining([...REGISTERED_TOOL_NAMES]));
+      expect(toolNames).toContain("sync_metrics");
 
       for (const tool of tools) {
-        expect(tool.name).toMatch(/^[a-zA-Z0-9_-]{1,24}$/);
+        expect(tool.name).toMatch(/^[a-z0-9_]{1,24}$/);
         const namespaced = `codingcat-devrel_devrel_${tool.name}`;
         expect(namespaced.length).toBeLessThanOrEqual(64);
       }
@@ -339,9 +533,133 @@ describe("MCP server registration, UI resource, and tool calls", () => {
         arguments: {},
       });
       expect(submitResult.isError).not.toBe(true);
-      const submitSc = submitResult.structuredContent as { dryRun: boolean; attempted: number };
+      const submitSc = submitResult.structuredContent as {
+        dryRun: boolean;
+        attempted: number;
+        draftsPortalUrl: string;
+        skipped: unknown[];
+      };
       expect(submitSc.dryRun).toBe(true);
       expect(submitSc.attempted).toBe(1);
+      expect(submitSc.draftsPortalUrl).toBe(ADVOCU_DRAFTS_URL);
+      const submitText = ((submitResult.content as Array<{ text?: string }>) ?? [])
+        .map((c) => c.text ?? "")
+        .join("\n");
+      expect(submitText).toContain(ADVOCU_DRAFTS_URL);
+
+      // Test sync_metrics tool (defaults strictly to dryRun=true)
+      const metricsResult = await client.callTool({
+        name: "sync_metrics",
+        arguments: { sources: ["crosspost"], days: 28 },
+      });
+      expect(metricsResult.isError).not.toBe(true);
+      const metricsSc = metricsResult.structuredContent as {
+        dryRun: boolean;
+        sourcesChecked: string[];
+      };
+      expect(metricsSc.dryRun).toBe(true);
+      expect(metricsSc.sourcesChecked).toEqual(["crosspost"]);
+
+      // Test submit_advocu 14-day maturity gate & 50-reach floor gate
+      const today = new Date().toISOString().slice(0, 10);
+      await client.callTool({
+        name: "log_activity",
+        arguments: {
+          title: "Fresh Gemini Studio Walkthrough",
+          url: "https://codingcat.dev/post/fresh-gemini-studio",
+          activityDate: today,
+          programs: ["gde"],
+          activityType: "content-creation",
+          contentType: "Articles",
+          metrics: { readers: 300 },
+          tags: ["AI - Gemini"],
+        },
+      });
+      await client.callTool({
+        name: "log_activity",
+        arguments: {
+          title: "Tiny Firebase Note Below Floor",
+          url: "https://codingcat.dev/post/tiny-firebase-note",
+          activityDate: "2026-10-05",
+          programs: ["gde"],
+          activityType: "content-creation",
+          contentType: "Articles",
+          metrics: { readers: 12 },
+          tags: ["Firebase"],
+        },
+      });
+
+      const gatedSubmit = await client.callTool({
+        name: "submit_advocu",
+        arguments: {},
+      });
+      expect(gatedSubmit.isError).not.toBe(true);
+      const gatedSc = gatedSubmit.structuredContent as {
+        dryRun: boolean;
+        attempted: number;
+        skipped: Array<{ title: string; reason: string }>;
+        draftsPortalUrl: string;
+      };
+      expect(gatedSc.dryRun).toBe(true);
+      expect(gatedSc.attempted).toBe(1);
+      expect(gatedSc.skipped).toHaveLength(2);
+      expect(gatedSc.skipped.some((s) => s.reason.includes("14 days"))).toBe(true);
+      expect(gatedSc.skipped.some((s) => s.reason.includes("50"))).toBe(true);
+      expect(gatedSc.draftsPortalUrl).toBe(ADVOCU_DRAFTS_URL);
+
+      const gatedText = ((gatedSubmit.content as Array<{ text?: string }>) ?? [])
+        .map((c) => c.text ?? "")
+        .join("\n");
+      expect(gatedText).toContain("Skipped 2");
+      expect(gatedText).toContain(ADVOCU_DRAFTS_URL);
+
+      // Test patchMetrics preview on already-submitted activity with >= 2x and >= +500 reach growth
+      const ledgerForPatch = new ActivityLedger(ledgerPath);
+      ledgerForPatch.add({
+        title: "Cloudflare Workers MCP Production Guide",
+        url: "https://codingcat.dev/post/cf-workers-mcp-prod",
+        activityDate: "2026-09-01",
+        programs: ["gde"],
+        activityType: "content-creation",
+        contentType: "Articles",
+        description: "Production guide for running MCP servers on Cloudflare Workers with CodingCat.dev.",
+        metrics: { readers: 1500 },
+        lastAdvocuReportedReach: 300,
+        externalIds: { advocu: "adv-mcp-123" },
+        source: "sanity",
+        status: "submitted",
+      });
+      const patchSubmit = await client.callTool({
+        name: "submit_advocu",
+        arguments: { patchMetrics: true },
+      });
+      expect(patchSubmit.isError).not.toBe(true);
+      const patchSc = patchSubmit.structuredContent as {
+        dryRun: boolean;
+        patchMetrics: boolean;
+        attempted: number;
+        succeeded: number;
+        draftsPortalUrl: string;
+      };
+      expect(patchSc.dryRun).toBe(true);
+      expect(patchSc.patchMetrics).toBe(true);
+      expect(patchSc.attempted).toBe(1);
+      expect(patchSc.succeeded).toBe(1);
+      expect(patchSc.draftsPortalUrl).toBe(ADVOCU_DRAFTS_URL);
+
+      // Include maturing & lower reach floor overrides work while staying dryRun=true
+      const overrideSubmit = await client.callTool({
+        name: "submit_advocu",
+        arguments: { includeMaturing: true, minReach: 0 },
+      });
+      const overrideSc = overrideSubmit.structuredContent as {
+        dryRun: boolean;
+        attempted: number;
+        skipped: unknown[];
+      };
+      expect(overrideSc.dryRun).toBe(true);
+      expect(overrideSc.attempted).toBe(3);
+      expect(overrideSc.skipped).toHaveLength(0);
 
       const syncResult = await client.callTool({
         name: "sync_sources",
@@ -417,9 +735,11 @@ describe("Live stdio JSON-RPC smoke test", () => {
       const initRes = await rpc(1, "initialize", {
         protocolVersion: "2024-11-05",
         capabilities: {},
-        clientInfo: { name: "stdio-smoke", version: "0.1.1" },
+        clientInfo: { name: "stdio-smoke", version: "0.2.0" },
       });
       expect(initRes.error).toBeUndefined();
+      const serverInfo = (initRes.result as { serverInfo?: { version?: string } })?.serverInfo;
+      expect(serverInfo?.version).toBe("0.2.0");
 
       child.stdin.write(
         `${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} })}\n`
@@ -427,8 +747,18 @@ describe("Live stdio JSON-RPC smoke test", () => {
 
       const toolsRes = await rpc(2, "tools/list", {});
       const toolsList = (toolsRes.result as { tools: Array<{ name: string }> }).tools;
+      expect(toolsList).toHaveLength(8);
       expect(toolsList.map((t) => t.name)).toEqual(
-        expect.arrayContaining(["open_devrel_hub", "list_adapters", "log_activity", "export_report", "submit_advocu"])
+        expect.arrayContaining([
+          "open_devrel_hub",
+          "list_adapters",
+          "log_activity",
+          "sync_sources",
+          "sync_metrics",
+          "export_report",
+          "submit_advocu",
+          "list_activities",
+        ])
       );
 
       const resRead = await rpc(7, "resources/read", { uri: APP_RESOURCE_URI });
@@ -436,7 +766,10 @@ describe("Live stdio JSON-RPC smoke test", () => {
         .contents;
       expect(resContents[0]?.mimeType).toBe(APP_RESOURCE_MIME_TYPE);
       expect(resContents[0]?.text).toContain("CodingCat.dev DevRel Hub");
+      expect(resContents[0]?.text).toContain("Refresh Metrics");
       expect(resContents[0]?.text).not.toContain("<!-- __APP_BUNDLE__ -->");
+      expect(FORBIDDEN_YELLOWS.test(resContents[0]?.text ?? "")).toBe(false);
+      expect(FORBIDDEN_DASHES.test(resContents[0]?.text ?? "")).toBe(false);
 
       const adaptersRes = await rpc(3, "tools/call", {
         name: "list_adapters",

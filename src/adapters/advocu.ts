@@ -1,19 +1,26 @@
 import { getActivityReach, getQuarter } from "../core/ledger.js";
-import type {
-  ActivityRecord,
-  ActivityType,
-  AdapterExportResult,
-  AdapterSubmitItemResult,
-  AdapterSubmitOptions,
-  AdapterSubmitResult,
-  AdapterValidationResult,
-  ContentType,
-  DevRelAdapter,
-  ExportFormat,
+import {
+  ADVOCU_DRAFTS_URL,
+  type ActivityRecord,
+  type ActivityType,
+  type AdapterExportResult,
+  type AdapterSubmitItemResult,
+  type AdapterSubmitOptions,
+  type AdapterSubmitResult,
+  type AdapterSubmitSkippedItem,
+  type AdapterValidationResult,
+  type ContentType,
+  type DevRelAdapter,
+  type ExportFormat,
 } from "../core/types.js";
 import { buildStandardExport } from "./utils.js";
 
+export { ADVOCU_DRAFTS_URL };
 export const DEFAULT_ADVOCU_API_URL = "https://api.advocu.com/personal-api/v1/gde";
+export const DEFAULT_GDE_MIN_AGE_DAYS = 14;
+export const DEFAULT_GDE_MIN_REACH = 50;
+export const DEFAULT_PATCH_MIN_MULTIPLIER = 2;
+export const DEFAULT_PATCH_MIN_DELTA = 500;
 
 export const ADVOCU_DRAFT_TYPES = [
   "content-creation",
@@ -116,11 +123,13 @@ export function buildAdvocuPayload(activity: ActivityRecord): AdvocuBuiltPayload
   };
 
   if (draftType === "content-creation") {
-    const readers =
+    const baseReaders =
       activity.metrics.readers ??
       activity.metrics.views ??
       activity.metrics.impact ??
-      1;
+      0;
+    const combinedReaders = baseReaders + (activity.metrics.crossPostViews ?? 0);
+    const readers = combinedReaders > 0 ? combinedReaders : 1;
     const payload: Record<string, unknown> = {
       ...base,
       contentType: mapContentTypeForAdvocu(activity.contentType),
@@ -283,6 +292,168 @@ function sleep(ms: number): Promise<void> {
     return Promise.resolve();
   }
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function computeActivityAgeDays(activityDate: string, now: Date = new Date()): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(activityDate.trim());
+  const parsedMs = match
+    ? Date.UTC(
+        Number.parseInt(match[1]!, 10),
+        Number.parseInt(match[2]!, 10) - 1,
+        Number.parseInt(match[3]!, 10)
+      )
+    : Date.parse(activityDate);
+
+  if (Number.isNaN(parsedMs)) {
+    return 0;
+  }
+
+  const nowDayMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.floor((nowDayMs - parsedMs) / 86_400_000);
+}
+
+export async function patchEligibleAdvocuMetrics(
+  activities: ActivityRecord[],
+  options: AdvocuSubmitOptions
+): Promise<AdapterSubmitResult> {
+  const isDryRun = options.dryRun !== false;
+  const token = resolveToken(options.token);
+  const apiUrl = options.apiUrl;
+  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const now = options.now ?? new Date();
+
+  const results: AdapterSubmitItemResult[] = [];
+  const skipped: AdapterSubmitSkippedItem[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  for (const activity of activities) {
+    const reach = getActivityReach(activity);
+    const ageDays = computeActivityAgeDays(activity.activityDate, now);
+    const advocuId = activity.externalIds?.advocu?.trim();
+    const draftType = resolveAdvocuDraftType(activity.activityType);
+
+    if (!advocuId) {
+      skipped.push({
+        activityId: activity.id,
+        title: activity.title,
+        reason: "not yet submitted to Advocu (missing externalIds.advocu)",
+        reach,
+        ageDays,
+      });
+      continue;
+    }
+
+    const previousReported = activity.lastAdvocuReportedReach;
+    if (previousReported === undefined) {
+      skipped.push({
+        activityId: activity.id,
+        title: activity.title,
+        reason: "missing lastAdvocuReportedReach baseline for PATCH comparison",
+        reach,
+        ageDays,
+      });
+      continue;
+    }
+
+    const delta = reach - previousReported;
+    const meetsMultiplier =
+      previousReported === 0
+        ? reach >= DEFAULT_PATCH_MIN_DELTA
+        : reach >= previousReported * DEFAULT_PATCH_MIN_MULTIPLIER;
+    const meetsDelta = delta >= DEFAULT_PATCH_MIN_DELTA;
+
+    if (!meetsMultiplier || !meetsDelta) {
+      skipped.push({
+        activityId: activity.id,
+        title: activity.title,
+        reason:
+          "reach growth below PATCH threshold (requires >= 2x and >= +500 over lastAdvocuReportedReach)",
+        reach,
+        ageDays,
+      });
+      continue;
+    }
+
+    const built = buildAdvocuPayload(activity);
+    const patchPayload: Record<string, unknown> = {
+      metrics: built.payload.metrics,
+    };
+
+    if (isDryRun) {
+      succeeded += 1;
+      results.push({
+        activityId: activity.id,
+        title: activity.title,
+        url: activity.url,
+        draftType,
+        dryRun: true,
+        submitted: false,
+        remoteId: advocuId,
+        payload: patchPayload,
+      });
+      continue;
+    }
+
+    if (!token) {
+      failed += 1;
+      results.push({
+        activityId: activity.id,
+        title: activity.title,
+        url: activity.url,
+        draftType,
+        dryRun: false,
+        submitted: false,
+        remoteId: advocuId,
+        payload: patchPayload,
+        error: "ADVOCU_ACCESS_TOKEN is not configured.",
+      });
+      continue;
+    }
+
+    try {
+      await patchAdvocuActivity(advocuId, patchPayload, {
+        token,
+        apiUrl,
+        fetchImpl: fetchFn,
+      });
+      succeeded += 1;
+      results.push({
+        activityId: activity.id,
+        title: activity.title,
+        url: activity.url,
+        draftType,
+        dryRun: false,
+        submitted: true,
+        remoteId: advocuId,
+        payload: patchPayload,
+      });
+    } catch (error) {
+      failed += 1;
+      results.push({
+        activityId: activity.id,
+        title: activity.title,
+        url: activity.url,
+        draftType,
+        dryRun: false,
+        submitted: false,
+        remoteId: advocuId,
+        payload: patchPayload,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return {
+    program: "gde",
+    dryRun: isDryRun,
+    attempted: results.length,
+    succeeded,
+    failed,
+    results,
+    skipped,
+    draftsPortalUrl: ADVOCU_DRAFTS_URL,
+  };
 }
 
 export async function fetchAdvocuActivities(
@@ -451,6 +622,11 @@ export const advocuAdapter: DevRelAdapter & {
     if (draftType === "stories" && !activity.whyIsSignificant && !activity.description) {
       errors.push("Stories drafts require whyIsSignificant or a description.");
     }
+    if ((activity.description ?? "").trim().length < 40) {
+      warnings.push(
+        "Description is under 40 characters; explain what was built or taught, the Google technology connection, and the audience reached."
+      );
+    }
     if (activity.tags.length === 0) {
       warnings.push("No tags provided; Advocu tags will be inferred automatically.");
     }
@@ -525,19 +701,74 @@ export const advocuAdapter: DevRelAdapter & {
     activities: ActivityRecord[],
     options: AdvocuSubmitOptions
   ): Promise<AdapterSubmitResult> {
+    if (options.patchOnly === true) {
+      return patchEligibleAdvocuMetrics(activities, options);
+    }
+
     const isDryRun = options.dryRun !== false;
     const baseUrl = resolveApiUrl(options.apiUrl);
     const token = resolveToken(options.token);
     const fetchFn = options.fetchImpl ?? globalThis.fetch;
     const retryDelayMs = options.retryDelayMs ?? 60000;
+    const now = options.now ?? new Date();
+    const minAgeDays = options.includeMaturing
+      ? 0
+      : (options.minAgeDays ?? DEFAULT_GDE_MIN_AGE_DAYS);
+    const minReach = options.minReach ?? DEFAULT_GDE_MIN_REACH;
+    const skipCrossPosts = options.skipCrossPosts !== false;
 
     const results: AdapterSubmitItemResult[] = [];
+    const skipped: AdapterSubmitSkippedItem[] = [];
     let succeeded = 0;
     let failed = 0;
 
     for (const activity of activities) {
+      const reach = getActivityReach(activity);
+      const ageDays = computeActivityAgeDays(activity.activityDate, now);
+      const draftType = resolveAdvocuDraftType(activity.activityType);
+
+      if (skipCrossPosts && (activity.isCrossPost || Boolean(activity.canonicalParentId))) {
+        skipped.push({
+          activityId: activity.id,
+          title: activity.title,
+          reason:
+            "cross-post mirror (roll views into canonical parent instead of submitting separately per GDE guidelines)",
+          reach,
+          ageDays,
+        });
+        continue;
+      }
+
+      if (minAgeDays > 0 && ageDays < minAgeDays) {
+        skipped.push({
+          activityId: activity.id,
+          title: activity.title,
+          reason:
+            minAgeDays === DEFAULT_GDE_MIN_AGE_DAYS
+              ? "maturing (wait 14 days for view counts to settle per GDE guidelines)"
+              : `maturing (wait ${minAgeDays} days for view counts to settle per GDE guidelines)`,
+          reach,
+          ageDays,
+        });
+        continue;
+      }
+
+      if (draftType === "content-creation" && minReach > 0 && reach < minReach) {
+        skipped.push({
+          activityId: activity.id,
+          title: activity.title,
+          reason:
+            minReach === DEFAULT_GDE_MIN_REACH
+              ? "below 50 real audience floor per GDE guidelines"
+              : `below ${minReach} real audience floor per GDE guidelines`,
+          reach,
+          ageDays,
+        });
+        continue;
+      }
+
       const validation = this.validate(activity);
-      const { draftType, payload } = buildAdvocuPayload(activity);
+      const { payload } = buildAdvocuPayload(activity);
 
       if (!validation.valid) {
         failed += 1;
@@ -629,10 +860,12 @@ export const advocuAdapter: DevRelAdapter & {
     return {
       program: this.id,
       dryRun: isDryRun,
-      attempted: activities.length,
+      attempted: results.length,
       succeeded,
       failed,
       results,
+      skipped,
+      draftsPortalUrl: ADVOCU_DRAFTS_URL,
     };
   },
 };

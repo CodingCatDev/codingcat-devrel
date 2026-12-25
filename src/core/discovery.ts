@@ -1,6 +1,7 @@
 import { mapToAdvocuTags } from "../adapters/advocu.js";
 import { inferPrograms } from "../adapters/utils.js";
 import { ActivityLedger } from "./ledger.js";
+import { extractOriginalCanonicalUrl } from "./metrics.js";
 import type { ActivityInput, ActivityRecord, ContentType } from "./types.js";
 
 export type DiscoverySource = "sanity" | "youtube" | "devto" | "hashnode" | "github";
@@ -73,6 +74,41 @@ function normalizeDatePrefix(raw: string | undefined): string {
     }
   }
   return new Date().toISOString().slice(0, 10);
+}
+
+const NON_GOOGLE_COMPETITOR_PATTERN =
+  /\b(anthropic'?s?\s+s-1|gpt-?\d|openai|claude\s+\d|php2shell)\b/i;
+
+const GOOGLE_PRIMARY_SUBJECT_PATTERN =
+  /\b(google|firebase|gemini|gemma|angular|flutter|android|webmcp|genkit|vertex\s*ai|chrome\s+built-?in|google\s+cloud|cloud\s+run|ai\s+studio)\b/i;
+
+function isCodingCatUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) {
+    return false;
+  }
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "codingcat.dev" || host === "www.codingcat.dev";
+  } catch {
+    return false;
+  }
+}
+
+export function resolveDiscoveredPrograms(
+  title: string,
+  haystack: string,
+  rawTags: string[] = []
+): string[] {
+  const inferred = inferPrograms(haystack, rawTags);
+  const mentionsCompetitor = NON_GOOGLE_COMPETITOR_PATTERN.test(haystack);
+  const googleIsPrimary = GOOGLE_PRIMARY_SUBJECT_PATTERN.test(title);
+
+  if (mentionsCompetitor && !googleIsPrimary) {
+    const filtered = inferred.filter((program) => program !== "gde");
+    return filtered.length > 0 ? filtered : ["generic"];
+  }
+
+  return inferred;
 }
 
 function mergeTags(haystack: string, rawTags: string[] = []): string[] {
@@ -155,7 +191,7 @@ async function discoverSanity(
       continue;
     }
 
-    const programs = inferPrograms(haystack, docTags);
+    const programs = resolveDiscoveredPrograms(doc.title, haystack, docTags);
     const tags = mergeTags(haystack, docTags);
     const externalIds: Record<string, string> = {};
     if (doc._id) {
@@ -171,7 +207,7 @@ async function discoverSanity(
       url: `https://codingcat.dev/${pathPrefix}/${doc.slug}`,
       activityDate,
       tags,
-      metrics: { readers: 250 },
+      metrics: {},
       source: "sanity",
       status: "logged",
       externalIds,
@@ -238,7 +274,7 @@ async function discoverYouTube(
 
     const haystack = `${snippet.title} ${snippet.description ?? ""}`;
     items.push({
-      programs: inferPrograms(haystack),
+      programs: resolveDiscoveredPrograms(snippet.title, haystack),
       activityType: "content-creation",
       contentType: "Videos",
       title: snippet.title.slice(0, 200),
@@ -246,7 +282,7 @@ async function discoverYouTube(
       url: `https://www.youtube.com/watch?v=${videoId}`,
       activityDate,
       tags: mergeTags(haystack),
-      metrics: { views: 300 },
+      metrics: {},
       source: "youtube",
       status: "logged",
       externalIds: { youtube: videoId },
@@ -290,7 +326,9 @@ async function discoverDevTo(
   const items: ActivityInput[] = [];
 
   for (const article of articles) {
-    const articleUrl = article.canonical_url || article.url;
+    const rawMirrorUrl = article.url?.trim();
+    const rawCanonicalUrl = article.canonical_url?.trim();
+    const articleUrl = rawMirrorUrl || rawCanonicalUrl;
     if (!article.title || !articleUrl) {
       continue;
     }
@@ -321,8 +359,14 @@ async function discoverDevTo(
       externalIds.devto = String(article.id);
     }
 
+    const originalFromDesc = extractOriginalCanonicalUrl(article.description);
+    const canonicalHint =
+      (rawCanonicalUrl && isCodingCatUrl(rawCanonicalUrl) ? rawCanonicalUrl : undefined) ??
+      originalFromDesc;
+    const isCrossPost = Boolean(canonicalHint && !isCodingCatUrl(articleUrl));
+
     items.push({
-      programs: inferPrograms(haystack, rawTags),
+      programs: resolveDiscoveredPrograms(article.title, haystack, rawTags),
       activityType: "content-creation",
       contentType: "Articles",
       title: article.title.slice(0, 200),
@@ -331,6 +375,8 @@ async function discoverDevTo(
       activityDate,
       tags: mergeTags(haystack, rawTags),
       metrics,
+      isCrossPost,
+      additionalLinks: canonicalHint && isCrossPost ? `Original: ${canonicalHint}` : undefined,
       source: "devto",
       status: "logged",
       externalIds,
@@ -384,6 +430,7 @@ interface HashnodePostNode {
   title?: string;
   brief?: string;
   url?: string;
+  canonicalUrl?: string;
   publishedAt?: string;
   views?: number;
   tags?: Array<{ name?: string }>;
@@ -417,6 +464,7 @@ async function discoverHashnodeViaGraphql(
               title
               brief
               url
+              canonicalUrl
               publishedAt
               views
               tags {
@@ -490,8 +538,14 @@ async function discoverHashnodeViaGraphql(
       externalIds.hashnode = node.id;
     }
 
+    const originalFromBrief = extractOriginalCanonicalUrl(node.brief);
+    const canonicalHint =
+      (node.canonicalUrl && isCodingCatUrl(node.canonicalUrl) ? node.canonicalUrl : undefined) ??
+      originalFromBrief;
+    const isCrossPost = Boolean(canonicalHint && !isCodingCatUrl(node.url));
+
     items.push({
-      programs: inferPrograms(haystack, rawTags),
+      programs: resolveDiscoveredPrograms(node.title, haystack, rawTags),
       activityType: "content-creation",
       contentType: "Articles",
       title: node.title.slice(0, 200),
@@ -500,6 +554,8 @@ async function discoverHashnodeViaGraphql(
       activityDate,
       tags: mergeTags(haystack, rawTags),
       metrics,
+      isCrossPost,
+      additionalLinks: canonicalHint && isCrossPost ? `Original: ${canonicalHint}` : undefined,
       source: "hashnode",
       status: "logged",
       externalIds,
@@ -578,8 +634,11 @@ async function discoverHashnode(
       externalIds.hashnode = guid;
     }
 
+    const canonicalHint = extractOriginalCanonicalUrl(description);
+    const isCrossPost = Boolean(canonicalHint && !isCodingCatUrl(link));
+
     items.push({
-      programs: inferPrograms(haystack, rawTags),
+      programs: resolveDiscoveredPrograms(title, haystack, rawTags),
       activityType: "content-creation",
       contentType: "Articles",
       title: title.slice(0, 200),
@@ -588,6 +647,8 @@ async function discoverHashnode(
       activityDate: isoDate,
       tags: mergeTags(haystack, rawTags),
       metrics: {},
+      isCrossPost,
+      additionalLinks: canonicalHint && isCrossPost ? `Original: ${canonicalHint}` : undefined,
       source: "hashnode",
       status: "logged",
       externalIds,
@@ -780,7 +841,20 @@ export async function syncSourcesToLedger(
   const wouldAdd: ActivityInput[] = [];
   const wouldDuplicate: ActivityInput[] = [];
 
-  for (const item of discovery.items) {
+  for (const rawItem of discovery.items) {
+    let item = rawItem;
+    if (item.isCrossPost && !item.canonicalParentId) {
+      const canonicalHint =
+        extractOriginalCanonicalUrl(item.additionalLinks) ??
+        extractOriginalCanonicalUrl(item.description);
+      if (canonicalHint) {
+        const parent = ledger.findByUrl(canonicalHint);
+        if (parent) {
+          item = { ...item, canonicalParentId: parent.id };
+        }
+      }
+    }
+
     if (dryRun) {
       const existing = item.url ? ledger.findByUrl(item.url) : undefined;
       if (existing) {

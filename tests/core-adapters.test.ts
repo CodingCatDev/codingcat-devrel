@@ -44,6 +44,8 @@ function makeActivity(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
     activityDate: overrides.activityDate ?? "2026-11-10",
     tags: overrides.tags ?? ["Firebase", "AI - Gemini"],
     metrics: overrides.metrics ?? { readers: 420 },
+    metricsHistory: overrides.metricsHistory ?? [],
+    isCrossPost: overrides.isCrossPost ?? false,
     source: overrides.source ?? "manual",
     status: overrides.status ?? "logged",
     private: overrides.private ?? false,
@@ -419,6 +421,7 @@ describe("activity discovery across all 5 sources", () => {
     const sanityPost = result.items.find((i) => i.url === "https://codingcat.dev/post/firebase-genkit-gemini");
     expect(sanityPost?.contentType).toBe("Articles");
     expect(sanityPost?.programs).toContain("gde");
+    expect(sanityPost?.metrics).toEqual({});
 
     const sanityPodcast = result.items.find((i) => i.url === "https://codingcat.dev/podcast/cloudflare-workers-d1");
     expect(sanityPodcast?.contentType).toBe("Podcasts");
@@ -431,6 +434,7 @@ describe("activity discovery across all 5 sources", () => {
     const ytItem = result.items.find((i) => i.source === "youtube");
     expect(ytItem?.url).toBe("https://www.youtube.com/watch?v=yt12345");
     expect(ytItem?.programs).toContain("gde");
+    expect(ytItem?.metrics).toEqual({});
 
     const devtoItem = result.items.find((i) => i.source === "devto");
     expect(devtoItem?.programs).toContain("aws-cb");

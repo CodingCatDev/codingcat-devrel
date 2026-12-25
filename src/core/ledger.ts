@@ -132,6 +132,7 @@ export function getActivityReach(activity: ActivityRecord): number {
   return (
     (m.readers ?? 0) +
     (m.views ?? 0) +
+    (m.crossPostViews ?? 0) +
     (m.attendees ?? 0) +
     (m.impact ?? 0) +
     (m.stars ?? 0)
@@ -375,6 +376,11 @@ export class ActivityLedger {
           programs: mergedPrograms,
           tags: mergedTags,
           externalIds: mergedExternalIds,
+          canonicalParentId: existing.canonicalParentId ?? parsed.canonicalParentId,
+          isCrossPost: existing.isCrossPost || Boolean(parsed.isCrossPost),
+          gdeCategory: existing.gdeCategory ?? parsed.gdeCategory,
+          lastAdvocuReportedReach:
+            existing.lastAdvocuReportedReach ?? parsed.lastAdvocuReportedReach,
           updatedAt: now,
         });
 
@@ -392,6 +398,11 @@ export class ActivityLedger {
       description: parsed.description ?? "",
       tags: parsed.tags ?? [],
       metrics: parsed.metrics ?? {},
+      metricsHistory: parsed.metricsHistory ?? [],
+      canonicalParentId: parsed.canonicalParentId,
+      isCrossPost: parsed.isCrossPost ?? false,
+      gdeCategory: parsed.gdeCategory,
+      lastAdvocuReportedReach: parsed.lastAdvocuReportedReach,
       source: parsed.source ?? "manual",
       status: parsed.status ?? "logged",
       private: parsed.private ?? false,

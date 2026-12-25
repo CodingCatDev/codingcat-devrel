@@ -9,13 +9,20 @@ export {
 } from "./utils.js";
 
 export {
+  ADVOCU_DRAFTS_URL,
   ADVOCU_DRAFT_TYPES,
   DEFAULT_ADVOCU_API_URL,
+  DEFAULT_GDE_MIN_AGE_DAYS,
+  DEFAULT_GDE_MIN_REACH,
+  DEFAULT_PATCH_MIN_DELTA,
+  DEFAULT_PATCH_MIN_MULTIPLIER,
   advocuAdapter,
   buildAdvocuPayload,
+  computeActivityAgeDays,
   fetchAdvocuActivities,
   mapToAdvocuTags,
   patchAdvocuActivity,
+  patchEligibleAdvocuMetrics,
   resolveAdvocuDraftType,
   type AdvocuApiRequestOptions,
   type AdvocuBuiltPayload,

@@ -2,12 +2,15 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
+  ADVOCU_DRAFTS_URL,
   ActivityLedger,
   getActivityReach,
   getQuarter,
   loadEnvDefaults,
   resolveLedgerPath,
+  syncMetricsToLedger,
   syncSourcesToLedger,
+  type MetricSyncSource,
 } from "../core/index.js";
 import {
   ActivityTypeSchema,
@@ -26,6 +29,7 @@ import {
   inferPrograms,
   listAdapters,
   mapToAdvocuTags,
+  patchEligibleAdvocuMetrics,
 } from "../adapters/index.js";
 import { SERVER_VERSION, startStdioMcpServer } from "../mcp/server.js";
 
@@ -54,6 +58,9 @@ const BOOLEAN_FLAGS = new Set([
   "dry-run",
   "live",
   "private",
+  "include-maturing",
+  "include-cross-posts",
+  "patch-metrics",
 ]);
 
 export function parseCliArgs(argv: string[]): ParsedCliArgs {
@@ -160,9 +167,10 @@ export function formatCliHelp(): string {
     "  log       Log a DevRel activity to the local atomic ledger",
     "  list      List and filter activities from the local ledger",
     "  sync      Discover activities from Sanity, YouTube, DEV.to, Hashnode, and GitHub",
+    "  metrics   Sync real analytics from Cloudflare, YouTube, PostHog, GSC, and cross-posts",
     "  report    Print a Markdown or JSON impact summary",
     "  export    Export a program report (markdown, csv, or json)",
-    "  submit    Validate or submit GDE activities to Advocu (dry-run by default)",
+    "  submit    Validate or submit GDE drafts to Advocu (dry-run by default)",
     "  adapters  List all registered DevRel and Ambassador program adapters",
     "",
     "Global Flags:",
@@ -171,24 +179,50 @@ export function formatCliHelp(): string {
     "  -h, --help           Show this help message",
     "  -v, --version        Show CLI version",
     "",
+    "Metrics Flags:",
+    "  --sources <list>     Comma-separated: cloudflare,youtube,posthog,gsc,crosspost",
+    "  --days <1-29>        Cloudflare lookback window in days (default 28)",
+    "  --dry-run            Preview metric updates without saving to the ledger",
+    "",
+    "Submit Flags (GDE Compliance):",
+    "  --min-age <days>         Minimum age in days before submitting (default 14)",
+    "  --min-reach <n>          Minimum real audience floor for content-creation (default 50)",
+    "  --include-maturing       Include activities younger than --min-age",
+    "  --include-cross-posts    Include cross-post mirrors instead of skipping them",
+    "  --patch-metrics          Preview or run PATCH for submitted items (>= 2x and >= +500 reach)",
+    "  --live                   Send live requests to Advocu (dry-run is always default)",
+    "",
     "Examples:",
     "  codingcat-devrel mcp",
     '  codingcat-devrel log --title "Cloudflare Workers MCP Guide" --url "https://codingcat.dev/post/cf-mcp" --date 2026-10-12 --program gde,cloudflare --readers 420',
     "  codingcat-devrel list --program gde --quarter 2026-Q4",
     "  codingcat-devrel sync --sources sanity,youtube --since 2026-01-01 --dry-run",
+    "  codingcat-devrel metrics --sources cloudflare,youtube,crosspost --days 28 --dry-run",
     "  codingcat-devrel report --quarter 2026-Q4",
     "  codingcat-devrel export --program aws-cb --format csv --out ./aws-cb-q4.csv",
-    "  codingcat-devrel submit --program gde --dry-run",
+    "  codingcat-devrel submit --program gde --min-age 14 --min-reach 50 --dry-run",
   ].join("\n");
 }
 
+const SECRET_ENV_KEYS = [
+  "ADVOCU_ACCESS_TOKEN",
+  "CLOUDFLARE_ANALYTICS_TOKEN",
+  "CLOUDFLARE_API_TOKEN",
+  "YOUTUBE_API_KEY",
+  "POSTHOG_PERSONAL_API_KEY",
+  "GSC_ACCESS_TOKEN",
+  "HASHNODE_PAT",
+];
+
 function sanitizeError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  const token = process.env.ADVOCU_ACCESS_TOKEN;
-  if (token && token.length > 4) {
-    return raw.split(token).join("[REDACTED]");
+  let sanitized = err instanceof Error ? err.message : String(err);
+  for (const key of SECRET_ENV_KEYS) {
+    const secret = process.env[key];
+    if (secret && secret.length > 4) {
+      sanitized = sanitized.split(secret).join("[REDACTED]");
+    }
   }
-  return raw;
+  return sanitized;
 }
 
 export async function runCli(argv: string[], io: CliIo = DEFAULT_IO): Promise<number> {
@@ -418,6 +452,70 @@ export async function runCli(argv: string[], io: CliIo = DEFAULT_IO): Promise<nu
         return 0;
       }
 
+      case "metrics": {
+        const sourcesRaw = splitCsvFlag(getStringFlag(flags, "sources"));
+        const allowedMetricSources = new Set([
+          "cloudflare",
+          "youtube",
+          "posthog",
+          "gsc",
+          "crosspost",
+        ]);
+        const sources = sourcesRaw as MetricSyncSource[] | undefined;
+
+        if (sources) {
+          for (const src of sources) {
+            if (!allowedMetricSources.has(src)) {
+              io.stderr(
+                `Error: Unknown metrics source "${src}". Allowed: cloudflare, youtube, posthog, gsc, crosspost.`
+              );
+              return 1;
+            }
+          }
+        }
+
+        const days = getIntFlag(flags, "days") ?? 28;
+        if (days < 1 || days > 29) {
+          io.stderr(`Error: --days must be between 1 and 29 (received ${days}).`);
+          return 1;
+        }
+
+        const dryRun = getBoolFlag(flags, "dry-run");
+        const ledger = new ActivityLedger(resolveLedgerPath(dataFile));
+        const result = await syncMetricsToLedger(ledger, {
+          sources,
+          days,
+          dryRun,
+          cloudflareZoneId: getStringFlag(flags, "cloudflare-zone-id"),
+          cloudflareDomain: getStringFlag(flags, "cloudflare-domain"),
+          posthogProjectId: getStringFlag(flags, "posthog-project-id"),
+          gscSiteUrl: getStringFlag(flags, "gsc-site-url"),
+        });
+
+        if (asJson) {
+          io.stdout(JSON.stringify(result, null, 2));
+          return 0;
+        }
+
+        const modeLabel = dryRun ? "DRY-RUN" : "LIVE";
+        const checked = result.sourcesChecked.join(", ") || "none";
+        io.stdout(
+          `[${modeLabel}] Metrics sync: ${result.updatedCount} activities updated, ${result.crossPostsLinked} cross-posts linked across [${checked}] (${result.errors.length} errors).`
+        );
+        for (const item of result.updates) {
+          io.stdout(
+            `  - ${item.title}: reach ${item.previousReach} -> ${item.newReach} (${item.sources.join(", ")})`
+          );
+        }
+        const skippedEntries = Object.entries(result.sourcesSkipped);
+        if (skippedEntries.length > 0) {
+          for (const [src, reason] of skippedEntries) {
+            io.stdout(`  [skipped] ${src}: ${reason}`);
+          }
+        }
+        return 0;
+      }
+
       case "report": {
         const ledger = new ActivityLedger(resolveLedgerPath(dataFile));
         const filter = {
@@ -534,6 +632,13 @@ export async function runCli(argv: string[], io: CliIo = DEFAULT_IO): Promise<nu
         // Safety default: always dry-run unless --live is explicitly set without --dry-run
         const dryRun = explicitDryRun || !explicitLive;
 
+        const minAgeDays = getIntFlag(flags, "min-age") ?? 14;
+        const minReach = getIntFlag(flags, "min-reach") ?? 50;
+        const includeMaturing = getBoolFlag(flags, "include-maturing");
+        const includeCrossPosts = getBoolFlag(flags, "include-cross-posts");
+        const skipCrossPosts = !includeCrossPosts;
+        const patchMetrics = getBoolFlag(flags, "patch-metrics");
+
         const ledger = new ActivityLedger(resolveLedgerPath(dataFile));
         let candidates = ledger.list({
           program,
@@ -546,6 +651,10 @@ export async function runCli(argv: string[], io: CliIo = DEFAULT_IO): Promise<nu
         if (idFilter && idFilter.length > 0) {
           const idSet = new Set(idFilter);
           candidates = candidates.filter((item) => idSet.has(item.id));
+        } else if (patchMetrics) {
+          candidates = candidates.filter(
+            (item) => item.status === "submitted" || Boolean(item.externalIds?.advocu)
+          );
         } else {
           candidates = candidates.filter((item) => item.status !== "submitted");
         }
@@ -563,40 +672,87 @@ export async function runCli(argv: string[], io: CliIo = DEFAULT_IO): Promise<nu
           return 1;
         }
 
-        const result = await adapter.submit(candidates, {
-          dryRun,
-          token: dryRun ? undefined : token,
-          apiUrl: process.env.ADVOCU_API_URL,
-        });
+        const result = patchMetrics
+          ? await patchEligibleAdvocuMetrics(candidates, {
+              dryRun,
+              token: dryRun ? undefined : token,
+              apiUrl: process.env.ADVOCU_API_URL,
+            })
+          : await adapter.submit(candidates, {
+              dryRun,
+              token: dryRun ? undefined : token,
+              apiUrl: process.env.ADVOCU_API_URL,
+              minAgeDays,
+              minReach,
+              includeMaturing,
+              skipCrossPosts,
+            });
 
         if (!dryRun) {
           for (const item of result.results) {
             const existing = ledger.getById(item.activityId);
             if (!existing) continue;
             if (item.submitted) {
-              ledger.update(item.activityId, {
-                status: "submitted",
-                externalIds: item.remoteId
-                  ? { ...existing.externalIds, advocu: item.remoteId }
-                  : existing.externalIds,
-              });
-            } else if (item.error) {
+              const currentReach = getActivityReach(existing);
+              if (patchMetrics) {
+                ledger.update(item.activityId, {
+                  lastAdvocuReportedReach: currentReach,
+                });
+              } else {
+                ledger.update(item.activityId, {
+                  status: "submitted",
+                  externalIds: item.remoteId
+                    ? { ...existing.externalIds, advocu: item.remoteId }
+                    : existing.externalIds,
+                  lastAdvocuReportedReach: currentReach,
+                });
+              }
+            } else if (item.error && !patchMetrics) {
               ledger.update(item.activityId, { status: "advocu_error" });
             }
           }
         }
 
+        const draftsPortalUrl = result.draftsPortalUrl ?? ADVOCU_DRAFTS_URL;
+        const skipped = result.skipped ?? [];
+
         if (asJson) {
-          io.stdout(JSON.stringify(result, null, 2));
+          io.stdout(
+            JSON.stringify(
+              {
+                ...result,
+                skipped,
+                draftsPortalUrl,
+                patchMetrics,
+              },
+              null,
+              2
+            )
+          );
         } else {
           const modeLabel = dryRun ? "DRY-RUN" : "LIVE";
+          const actionLabel = patchMetrics ? "metrics PATCH" : "submission";
           io.stdout(
-            `[${modeLabel}] ${result.program} submission: ${result.attempted} attempted, ${result.succeeded} succeeded, ${result.failed} failed.`
+            `[${modeLabel}] ${result.program} ${actionLabel}: ${result.attempted} attempted, ${result.succeeded} succeeded, ${result.failed} failed, ${skipped.length} skipped.`
           );
           for (const item of result.results) {
-            const status = item.error ? `ERROR (${item.error})` : item.dryRun ? "READY" : "SUBMITTED";
+            const status = item.error
+              ? `ERROR (${item.error})`
+              : item.dryRun
+                ? "READY"
+                : patchMetrics
+                  ? "PATCHED"
+                  : "SUBMITTED";
             io.stdout(`  - [${item.draftType}] ${item.title}: ${status}`);
           }
+          for (const skip of skipped) {
+            io.stdout(
+              `  [skipped] ${skip.title} (reach=${skip.reach}, age=${skip.ageDays}d): ${skip.reason}`
+            );
+          }
+          io.stdout(
+            `Reminder: Advocu Personal API creates drafts that must be published in the Advocu UI: ${draftsPortalUrl}`
+          );
         }
         return result.failed > 0 ? 1 : 0;
       }

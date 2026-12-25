@@ -5,12 +5,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  ADVOCU_DRAFTS_URL,
   ActivityLedger,
   getActivityReach,
   getQuarter,
   loadEnvDefaults,
   resolveLedgerPath,
+  syncMetricsToLedger,
   syncSourcesToLedger,
+  type SyncMetricsOptions,
+  type SyncMetricsResult,
 } from "../core/index.js";
 import {
   ActivityMetricsSchema,
@@ -21,6 +25,7 @@ import {
   EventFormatSchema,
   type ActivityInput,
   type ActivityRecord,
+  type AdapterSubmitSkippedItem,
   type DevRelAdapter,
   type ExportFormat,
 } from "../core/types.js";
@@ -29,18 +34,20 @@ import {
   inferPrograms,
   listAdapters,
   mapToAdvocuTags,
+  patchEligibleAdvocuMetrics,
 } from "../adapters/index.js";
 
 export const APP_RESOURCE_URI = "ui://codingcat-devrel/app.html";
 export const APP_RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 export const SERVER_NAME = "codingcat-devrel";
-export const SERVER_VERSION = "0.1.1";
+export const SERVER_VERSION = "0.2.0";
 
 export const REGISTERED_TOOL_NAMES = [
   "open_devrel_hub",
   "log_activity",
   "list_activities",
   "sync_sources",
+  "sync_metrics",
   "export_report",
   "submit_advocu",
   "list_adapters",
@@ -147,13 +154,35 @@ function formatSummaryLine(
   return `${totalActivities} activities logged, ${totalReach.toLocaleString("en-US")} total reach${suffix}.`;
 }
 
+const SECRET_ENV_KEYS = [
+  "ADVOCU_ACCESS_TOKEN",
+  "CLOUDFLARE_ANALYTICS_TOKEN",
+  "CLOUDFLARE_API_TOKEN",
+  "YOUTUBE_API_KEY",
+  "POSTHOG_PERSONAL_API_KEY",
+  "GSC_ACCESS_TOKEN",
+  "HASHNODE_PAT",
+];
+
 function sanitizeErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  const token = process.env.ADVOCU_ACCESS_TOKEN;
-  if (token && token.length > 4) {
-    return raw.split(token).join("[REDACTED]");
+  let sanitized = err instanceof Error ? err.message : String(err);
+  for (const key of SECRET_ENV_KEYS) {
+    const secret = process.env[key];
+    if (secret && secret.length > 4) {
+      sanitized = sanitized.split(secret).join("[REDACTED]");
+    }
   }
-  return raw;
+  return sanitized;
+}
+
+function formatSkippedSummary(skipped: AdapterSubmitSkippedItem[]): string {
+  if (skipped.length === 0) return "";
+  const preview = skipped
+    .slice(0, 5)
+    .map((item) => `"${item.title}" (${item.reason})`)
+    .join("; ");
+  const overflow = skipped.length > 5 ? `; and ${skipped.length - 5} more` : "";
+  return ` Skipped ${skipped.length}: ${preview}${overflow}.`;
 }
 
 function filterForProgram(
@@ -547,7 +576,92 @@ export function createDevRelMcpServer(options: DevRelServerOptions = {}): McpSer
     }
   );
 
-  // 5. export_report: Generates CSV, JSON, or Markdown export for any registered adapter
+  // 5. sync_metrics: Syncs real analytics metrics into the ledger (dryRun defaults to true)
+  server.registerTool(
+    "sync_metrics",
+    {
+      title: "Sync Real Analytics Metrics",
+      description:
+        "Sync real audience metrics from Cloudflare Zone GraphQL, YouTube Statistics, PostHog HogQL, Google Search Console, and DEV.to/Hashnode cross-post rollups. Defaults to dryRun=true for a safe preview; pass dryRun=false to persist updates.",
+      inputSchema: {
+        sources: z
+          .array(z.enum(["cloudflare", "youtube", "posthog", "gsc", "crosspost"]))
+          .optional()
+          .describe("Analytics sources to sync (defaults to all configured sources plus crosspost rollup)."),
+        days: z
+          .number()
+          .int()
+          .min(1)
+          .max(29)
+          .optional()
+          .describe("Lookback window in days for Cloudflare analytics (1 to 29, default 28)."),
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe("When true (default), previews metric updates without writing to the ledger."),
+        cloudflareZoneId: z
+          .string()
+          .optional()
+          .describe("Optional Cloudflare Zone ID override."),
+        cloudflareDomain: z
+          .string()
+          .optional()
+          .describe("Optional Cloudflare domain override (default codingcat.dev)."),
+        posthogProjectId: z
+          .string()
+          .optional()
+          .describe("Optional PostHog project ID override."),
+        gscSiteUrl: z
+          .string()
+          .optional()
+          .describe("Optional Google Search Console site URL override."),
+      },
+    },
+    async (args) => {
+      const dryRun = args.dryRun ?? true;
+      const days = args.days ?? 28;
+      const syncOptions: SyncMetricsOptions = {
+        sources: args.sources,
+        days,
+        dryRun,
+        cloudflareZoneId: args.cloudflareZoneId,
+        cloudflareDomain: args.cloudflareDomain,
+        posthogProjectId: args.posthogProjectId,
+        gscSiteUrl: args.gscSiteUrl,
+      };
+
+      try {
+        const result: SyncMetricsResult = await syncMetricsToLedger(ledger, syncOptions);
+        const modeLabel = dryRun ? "Dry-run metrics sync" : "Metrics sync";
+        const checked = result.sourcesChecked.join(", ") || "none";
+        const hint = dryRun ? " Pass dryRun=false to save updates to the ledger." : "";
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `${modeLabel} complete: ${result.updatedCount} activities updated, ${result.crossPostsLinked} cross-posts linked across [${checked}] (${result.errors.length} errors).${hint}`,
+            },
+          ],
+          structuredContent: {
+            ...result,
+          },
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text: `Metrics sync failed: ${sanitizeErrorMessage(err)}`,
+            },
+          ],
+        };
+      }
+    }
+  );
+
+  // 6. export_report: Generates CSV, JSON, or Markdown export for any registered adapter
   server.registerTool(
     "export_report",
     {
@@ -640,30 +754,61 @@ export function createDevRelMcpServer(options: DevRelServerOptions = {}): McpSer
     }
   );
 
-  // 6. submit_advocu: Submits matching GDE activities to Advocu (dryRun defaults to true!)
+  // 7. submit_advocu: Submits matching GDE activities to Advocu (dryRun defaults to true!)
   server.registerTool(
     "submit_advocu",
     {
       title: "Submit Advocu GDE Drafts",
       description:
-        "Validate and submit matching GDE activities to the Advocu Personal API. Defaults to dryRun=true so no live network requests are made unless dryRun=false is explicitly passed.",
+        "Validate and submit matching GDE activities to the Advocu Personal API with GDE compliance gates (14-day maturity wait, >= 50 real audience floor, cross-post deduplication) or PATCH already-submitted metrics. Defaults strictly to dryRun=true.",
       inputSchema: {
         dryRun: z
           .boolean()
           .optional()
-          .describe("Safety default is true. Set to false only when ready to submit live drafts to Advocu."),
+          .describe("Safety default is true. Set to false only when ready to submit live drafts or PATCH updates to Advocu."),
         ids: z
           .array(z.string().min(1))
           .optional()
-          .describe("Optional specific ledger activity IDs to submit."),
+          .describe("Optional specific ledger activity IDs to submit or patch."),
         quarter: z.string().optional(),
         from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD").optional(),
         to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD").optional(),
         limit: z.number().int().positive().max(100).optional(),
+        minAgeDays: z
+          .number()
+          .int()
+          .min(0)
+          .max(365)
+          .optional()
+          .describe("Minimum age in days so view counts settle per GDE guidelines (default 14)."),
+        minReach: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("Minimum real audience reach required for content-creation drafts (default 50)."),
+        includeMaturing: z
+          .boolean()
+          .optional()
+          .describe("Include activities younger than minAgeDays (default false)."),
+        skipCrossPosts: z
+          .boolean()
+          .optional()
+          .describe("Skip syndicated cross-posts rolled into canonical entries (default true)."),
+        patchMetrics: z
+          .boolean()
+          .optional()
+          .describe("When true, preview or run PATCH updates for already-submitted activities whose reach grew >= 2x and >= +500 (default false)."),
       },
     },
     async (args) => {
       const dryRun = args.dryRun ?? true;
+      const patchMetrics = args.patchMetrics ?? false;
+      const minAgeDays = args.minAgeDays ?? 14;
+      const minReach = args.minReach ?? 50;
+      const includeMaturing = args.includeMaturing ?? false;
+      const skipCrossPosts = args.skipCrossPosts ?? true;
+
       const gdeAdapter = getAdapter("gde");
       if (!gdeAdapter || !gdeAdapter.submit) {
         return {
@@ -687,6 +832,10 @@ export function createDevRelMcpServer(options: DevRelServerOptions = {}): McpSer
       if (args.ids && args.ids.length > 0) {
         const idSet = new Set(args.ids);
         candidates = candidates.filter((item) => idSet.has(item.id));
+      } else if (patchMetrics) {
+        candidates = candidates.filter(
+          (item) => item.status === "submitted" || Boolean(item.externalIds?.advocu)
+        );
       } else {
         candidates = candidates.filter((item) => item.status !== "submitted");
       }
@@ -709,25 +858,43 @@ export function createDevRelMcpServer(options: DevRelServerOptions = {}): McpSer
       }
 
       try {
-        const result = await gdeAdapter.submit(candidates, {
-          dryRun,
-          token: dryRun ? undefined : token,
-          apiUrl: process.env.ADVOCU_API_URL,
-        });
+        const result = patchMetrics
+          ? await patchEligibleAdvocuMetrics(candidates, {
+              dryRun,
+              token: dryRun ? undefined : token,
+              apiUrl: process.env.ADVOCU_API_URL,
+            })
+          : await gdeAdapter.submit(candidates, {
+              dryRun,
+              token: dryRun ? undefined : token,
+              apiUrl: process.env.ADVOCU_API_URL,
+              minAgeDays,
+              minReach,
+              includeMaturing,
+              skipCrossPosts,
+            });
 
         if (!dryRun) {
           for (const item of result.results) {
             const existing = ledger.getById(item.activityId);
             if (!existing) continue;
             if (item.submitted) {
-              const nextExternalIds = item.remoteId
-                ? { ...existing.externalIds, advocu: item.remoteId }
-                : existing.externalIds;
-              ledger.update(item.activityId, {
-                status: "submitted",
-                externalIds: nextExternalIds,
-              });
-            } else if (item.error) {
+              const currentReach = getActivityReach(existing);
+              if (patchMetrics) {
+                ledger.update(item.activityId, {
+                  lastAdvocuReportedReach: currentReach,
+                });
+              } else {
+                const nextExternalIds = item.remoteId
+                  ? { ...existing.externalIds, advocu: item.remoteId }
+                  : existing.externalIds;
+                ledger.update(item.activityId, {
+                  status: "submitted",
+                  externalIds: nextExternalIds,
+                  lastAdvocuReportedReach: currentReach,
+                });
+              }
+            } else if (item.error && !patchMetrics) {
               ledger.update(item.activityId, {
                 status: "advocu_error",
               });
@@ -735,16 +902,30 @@ export function createDevRelMcpServer(options: DevRelServerOptions = {}): McpSer
           }
         }
 
-        const modeText = dryRun ? "Dry-run preview" : "Live submission";
+        const draftsPortalUrl = result.draftsPortalUrl ?? ADVOCU_DRAFTS_URL;
+        const skipped = result.skipped ?? [];
+        const skippedSummary = formatSkippedSummary(skipped);
+        const modeText = dryRun
+          ? patchMetrics
+            ? "Dry-run metrics PATCH preview"
+            : "Dry-run preview"
+          : patchMetrics
+            ? "Live metrics PATCH"
+            : "Live submission";
+        const portalReminder = ` Reminder: Advocu Personal API creates drafts that must be reviewed and published in the Advocu UI at ${draftsPortalUrl}.`;
+
         return {
           content: [
             {
               type: "text" as const,
-              text: `${modeText} for Advocu GDE complete: ${result.attempted} attempted, ${result.succeeded} succeeded, ${result.failed} failed.`,
+              text: `${modeText} for Advocu GDE complete: ${result.attempted} attempted, ${result.succeeded} succeeded, ${result.failed} failed, ${skipped.length} skipped.${skippedSummary}${portalReminder}`,
             },
           ],
           structuredContent: {
             ...result,
+            skipped,
+            draftsPortalUrl,
+            patchMetrics,
           },
         };
       } catch (err) {
@@ -761,7 +942,7 @@ export function createDevRelMcpServer(options: DevRelServerOptions = {}): McpSer
     }
   );
 
-  // 7. list_adapters: Lists all registered DevRel/Ambassador adapters
+  // 8. list_adapters: Lists all registered DevRel/Ambassador adapters
   server.registerTool(
     "list_adapters",
     {

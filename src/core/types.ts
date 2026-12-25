@@ -52,10 +52,39 @@ export type ActivityStatus = z.infer<typeof ActivityStatusSchema>;
 export const EventFormatSchema = z.enum(["In-Person", "Virtual", "Hybrid"]);
 export type EventFormat = z.infer<typeof EventFormatSchema>;
 
+export const ADVOCU_DRAFTS_URL = "https://gde.advocu.com/home/activities/drafts";
+
+export const MetricsSnapshotSourceSchema = z.enum([
+  "cloudflare",
+  "youtube",
+  "posthog",
+  "gsc",
+  "devto",
+  "hashnode",
+  "manual",
+]);
+export type MetricsSnapshotSource = z.infer<typeof MetricsSnapshotSourceSchema>;
+
+export const MetricsSnapshotSchema = z.object({
+  capturedAt: z.string(),
+  source: MetricsSnapshotSourceSchema,
+  readers: z.number().int().nonnegative().optional(),
+  views: z.number().int().nonnegative().optional(),
+  searchClicks: z.number().int().nonnegative().optional(),
+  searchImpressions: z.number().int().nonnegative().optional(),
+  windowDays: z.number().int().positive().optional(),
+});
+export type MetricsSnapshot = z.infer<typeof MetricsSnapshotSchema>;
+
 export const ActivityMetricsSchema = z
   .object({
     readers: z.number().int().nonnegative().optional(),
     views: z.number().int().nonnegative().optional(),
+    likes: z.number().int().nonnegative().optional(),
+    comments: z.number().int().nonnegative().optional(),
+    crossPostViews: z.number().int().nonnegative().optional(),
+    searchClicks: z.number().int().nonnegative().optional(),
+    searchImpressions: z.number().int().nonnegative().optional(),
     attendees: z.number().int().nonnegative().optional(),
     inPersonAttendees: z.number().int().nonnegative().optional(),
     timeSpent: z.number().int().nonnegative().optional(),
@@ -78,6 +107,11 @@ export const ActivityRecordSchema = z.object({
   activityDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected YYYY-MM-DD"),
   tags: z.array(z.string()).default([]),
   metrics: ActivityMetricsSchema.default({}),
+  metricsHistory: z.array(MetricsSnapshotSchema).default([]),
+  canonicalParentId: z.string().optional(),
+  isCrossPost: z.boolean().default(false),
+  gdeCategory: z.string().optional(),
+  lastAdvocuReportedReach: z.number().int().nonnegative().optional(),
   source: ActivitySourceSchema.default("manual"),
   status: ActivityStatusSchema.default("logged"),
   eventFormat: EventFormatSchema.optional(),
@@ -111,6 +145,11 @@ export const ActivityInputSchema = ActivityRecordSchema.omit({
   description: z.string().max(2000).optional(),
   tags: z.array(z.string()).optional(),
   metrics: ActivityMetricsSchema.optional(),
+  metricsHistory: z.array(MetricsSnapshotSchema).optional(),
+  canonicalParentId: z.string().optional(),
+  isCrossPost: z.boolean().optional(),
+  gdeCategory: z.string().optional(),
+  lastAdvocuReportedReach: z.number().int().nonnegative().optional(),
   source: ActivitySourceSchema.optional(),
   status: ActivityStatusSchema.optional(),
   private: z.boolean().optional(),
@@ -158,6 +197,20 @@ export interface AdapterSubmitOptions {
   dryRun: boolean;
   token?: string;
   apiUrl?: string;
+  minAgeDays?: number;
+  minReach?: number;
+  skipCrossPosts?: boolean;
+  includeMaturing?: boolean;
+  patchOnly?: boolean;
+  now?: Date;
+}
+
+export interface AdapterSubmitSkippedItem {
+  activityId: string;
+  title: string;
+  reason: string;
+  reach: number;
+  ageDays: number;
 }
 
 export interface AdapterSubmitItemResult {
@@ -179,6 +232,8 @@ export interface AdapterSubmitResult {
   succeeded: number;
   failed: number;
   results: AdapterSubmitItemResult[];
+  skipped?: AdapterSubmitSkippedItem[];
+  draftsPortalUrl?: string;
 }
 
 export interface ReportSummary {

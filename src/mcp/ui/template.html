@@ -140,6 +140,12 @@
       transform: translateY(1px);
     }
 
+    button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      transform: none;
+    }
+
     .btn-primary {
       background: #7C3AED;
       color: #FAF9FC;
@@ -507,6 +513,46 @@
       font-weight: 500;
     }
 
+    .pill-crosspost {
+      background: var(--cc-purple-soft);
+      color: var(--cc-text);
+      border: 1px solid #7C3AED;
+    }
+
+    .pill-maturing {
+      background: var(--cc-coral-bg);
+      color: var(--cc-coral-ink);
+      border: 1px solid var(--cc-coral);
+    }
+
+    .reach-breakdown-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .pill-metric {
+      background: var(--cc-surface-alt);
+      color: var(--cc-text-muted);
+      border: 1px solid var(--cc-border);
+      font-weight: 600;
+    }
+
+    .pill-metric-mint {
+      background: var(--cc-mint-bg);
+      color: var(--cc-mint-ink);
+      border: 1px solid var(--cc-mint);
+      font-weight: 600;
+    }
+
+    .pill-metric-purple {
+      background: var(--cc-purple-soft);
+      color: var(--cc-text);
+      border: 1px solid rgba(124, 58, 237, 0.45);
+      font-weight: 600;
+    }
+
     .reach-stat {
       font-size: 12px;
       font-weight: 700;
@@ -593,6 +639,7 @@
       </div>
       <div class="header-actions">
         <button id="toggle-log-btn" class="btn-mint" type="button">+ Log Activity</button>
+        <button id="refresh-metrics-btn" class="btn-primary" type="button">Refresh Metrics</button>
         <button id="refresh-btn" class="btn-ghost" type="button">Refresh</button>
       </div>
     </header>

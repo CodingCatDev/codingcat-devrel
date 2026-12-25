@@ -4,6 +4,22 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 
+interface ActivityMetricsItem {
+  readers?: number;
+  views?: number;
+  attendees?: number;
+  inPersonAttendees?: number;
+  timeSpent?: number;
+  impact?: number;
+  stars?: number;
+  prs?: number;
+  likes?: number;
+  comments?: number;
+  crossPostViews?: number;
+  searchClicks?: number;
+  searchImpressions?: number;
+}
+
 interface ActivityItem {
   id: string;
   programs: string[];
@@ -16,9 +32,13 @@ interface ActivityItem {
   quarter?: string;
   reach?: number;
   tags?: string[];
-  metrics?: Record<string, number | undefined>;
+  metrics?: ActivityMetricsItem;
   source?: string;
   status?: string;
+  isCrossPost?: boolean;
+  canonicalParentId?: string;
+  gdeCategory?: string;
+  lastAdvocuReportedReach?: number;
 }
 
 interface SummaryData {
@@ -91,7 +111,7 @@ const state: HubState = {
   hasInitialResult: false,
 };
 
-const app = new App({ name: "CodingCat DevRel Hub", version: "0.1.1" }, {});
+const app = new App({ name: "CodingCat DevRel Hub", version: "0.2.0" }, {});
 
 function byId<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -129,8 +149,65 @@ function computeReach(item: ActivityItem): number {
     (m.views ?? 0) +
     (m.attendees ?? 0) +
     (m.impact ?? 0) +
-    (m.stars ?? 0)
+    (m.stars ?? 0) +
+    (m.crossPostViews ?? 0)
   );
+}
+
+function getActivityAgeDays(activityDate: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(activityDate);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const activityUtc = Date.UTC(year, month - 1, day);
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return Math.floor((todayUtc - activityUtc) / 86_400_000);
+}
+
+function renderReachBreakdown(item: ActivityItem): string {
+  const m = item.metrics ?? {};
+  const chips: string[] = [];
+
+  if ((m.readers ?? 0) > 0) {
+    chips.push(
+      `<span class="pill pill-metric-mint">${(m.readers ?? 0).toLocaleString("en-US")} readers</span>`
+    );
+  }
+  if ((m.views ?? 0) > 0) {
+    chips.push(
+      `<span class="pill pill-metric-mint">${(m.views ?? 0).toLocaleString("en-US")} views</span>`
+    );
+  }
+  if ((m.attendees ?? 0) > 0) {
+    chips.push(
+      `<span class="pill pill-metric-mint">${(m.attendees ?? 0).toLocaleString("en-US")} attendees</span>`
+    );
+  }
+  if ((m.crossPostViews ?? 0) > 0) {
+    chips.push(
+      `<span class="pill pill-metric-purple">+${(m.crossPostViews ?? 0).toLocaleString("en-US")} cross-post views</span>`
+    );
+  }
+  if ((m.searchClicks ?? 0) > 0) {
+    chips.push(
+      `<span class="pill pill-metric">${(m.searchClicks ?? 0).toLocaleString("en-US")} search clicks</span>`
+    );
+  }
+  if ((m.likes ?? 0) > 0) {
+    chips.push(
+      `<span class="pill pill-metric">${(m.likes ?? 0).toLocaleString("en-US")} likes</span>`
+    );
+  }
+  if ((m.comments ?? 0) > 0) {
+    chips.push(
+      `<span class="pill pill-metric">${(m.comments ?? 0).toLocaleString("en-US")} comments</span>`
+    );
+  }
+
+  if (chips.length === 0) return "";
+  return `<div class="reach-breakdown-row">${chips.join("")}</div>`;
 }
 
 function renderProgramPills(): void {
@@ -283,6 +360,19 @@ function renderLedger(): void {
         ? `<p class="activity-desc">${escapeHtml(item.description)}</p>`
         : "";
 
+      const isCrossPost = Boolean(item.isCrossPost || item.canonicalParentId);
+      const crossPostBadge = isCrossPost
+        ? `<span class="pill pill-crosspost" title="Syndicated cross-post rolled into canonical activity">Cross-post</span>`
+        : "";
+
+      const ageDays = getActivityAgeDays(item.activityDate);
+      const isMaturing = ageDays !== null && ageDays >= 0 && ageDays < 14;
+      const maturingBadge = isMaturing
+        ? `<span class="pill pill-maturing" title="Published ${ageDays}d ago. Wait 14 days for view counts to settle per GDE guidelines.">&lt; 14d</span>`
+        : "";
+
+      const breakdownHtml = renderReachBreakdown(item);
+
       return `
         <article class="activity-card">
           <div class="activity-top">
@@ -295,10 +385,13 @@ function renderLedger(): void {
               </div>
             </div>
             <div class="badge-row">
+              ${crossPostBadge}
+              ${maturingBadge}
               <span class="reach-stat">${reach.toLocaleString("en-US")} reach</span>
               <span class="pill ${statusPillClass(statusText)}">${escapeHtml(statusText)}</span>
             </div>
           </div>
+          ${breakdownHtml}
           ${descHtml}
           <div class="badge-row">
             ${programsHtml}
@@ -387,6 +480,81 @@ async function fetchActivities(): Promise<void> {
     applyStructuredPayload(result.structuredContent as Record<string, unknown> | undefined);
   } catch (err) {
     showStatus(`Could not refresh activities: ${err instanceof Error ? err.message : String(err)}`, "error");
+  }
+}
+
+async function reloadDevRelHub(): Promise<void> {
+  if (!app.getHostCapabilities()?.serverTools) {
+    renderAll();
+    return;
+  }
+  const args: Record<string, unknown> = { limit: 200 };
+  if (state.program) args.program = state.program;
+  if (state.quarter) args.quarter = state.quarter;
+  if (state.query) args.query = state.query;
+
+  const result = await app.callServerTool({
+    name: "open_devrel_hub",
+    arguments: args,
+  });
+  if (result.isError) {
+    showStatus("Metrics synced, but reloading DevRel Hub failed.", "error");
+    return;
+  }
+  applyStructuredPayload(result.structuredContent as Record<string, unknown> | undefined);
+}
+
+async function handleRefreshMetrics(): Promise<void> {
+  if (!app.getHostCapabilities()?.serverTools) {
+    showStatus("Server tools capability is unavailable in this preview.", "error");
+    return;
+  }
+
+  const btn = byId<HTMLButtonElement>("refresh-metrics-btn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Syncing Metrics...";
+  }
+  showStatus("Refreshing real analytics metrics across configured sources...", "info");
+
+  try {
+    const result = await app.callServerTool({
+      name: "sync_metrics",
+      arguments: { dryRun: false },
+    });
+    if (result.isError) {
+      const firstText = result.content?.find((c) => c.type === "text");
+      showStatus(
+        firstText && "text" in firstText ? String(firstText.text) : "Metrics refresh failed.",
+        "error"
+      );
+      return;
+    }
+
+    const sc = result.structuredContent as Record<string, unknown> | undefined;
+    const updatedCount = typeof sc?.updatedCount === "number" ? sc.updatedCount : 0;
+    const crossPostsLinked = typeof sc?.crossPostsLinked === "number" ? sc.crossPostsLinked : 0;
+    const checked = Array.isArray(sc?.sourcesChecked)
+      ? (sc.sourcesChecked as string[]).join(", ")
+      : "";
+
+    await reloadDevRelHub();
+
+    const suffix = checked ? ` (${checked})` : "";
+    showStatus(
+      `Metrics refreshed: ${updatedCount} activities updated, ${crossPostsLinked} cross-posts linked${suffix}.`,
+      "success"
+    );
+  } catch (err) {
+    showStatus(
+      `Metrics refresh failed: ${err instanceof Error ? err.message : String(err)}`,
+      "error"
+    );
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Refresh Metrics";
+    }
   }
 }
 
@@ -557,6 +725,9 @@ function setupFormControls(): void {
 
 function setupEventListeners(): void {
   byId<HTMLButtonElement>("dismiss-status-btn")?.addEventListener("click", hideStatus);
+  byId<HTMLButtonElement>("refresh-metrics-btn")?.addEventListener("click", () => {
+    void handleRefreshMetrics();
+  });
   byId<HTMLButtonElement>("refresh-btn")?.addEventListener("click", () => {
     void fetchActivities();
   });
